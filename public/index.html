@@ -903,7 +903,11 @@ function ccBindChart(){ccRail();const c=document.querySelector('#cc [data-ccchar
 function ccExpo(accs){const m={};accs.forEach(a=>((a.report&&a.report.positions)||[]).forEach(p=>{const k=p.s,o=m[k]=m[k]||{n:0,pr:0,b:0,s:0};o.n++;o.pr+=+p.pr||0;p.side==='BUY'?o.b++:o.s++}));const L=Object.entries(m).sort((x,y)=>y[1].n-x[1].n),mx=Math.max(1,...L.map(x=>x[1].n)),cur=(accs.find(a=>a.report)||{report:{}}).report.currency;
  return L.length?L.map(([s,o])=>`<div class="xb"><span>${symHTML(s)}</span><div class="bar2"><i style="width:${o.n/mx*100}%;background:${o.pr>=0?'var(--up)':'var(--dn)'}"></i></div><span class="mu" style="font-family:ui-monospace,monospace;font-size:11.5px">${o.n}× ${o.b?o.b+'B':''}${o.b&&o.s?'/':''}${o.s?o.s+'S':''} · <span class="${o.pr>=0?'up':'dn'}">${ccSg(Math.round(o.pr))}</span></span></div>`).join(''):`<div class="mu" style="padding:34px 0;text-align:center">Tidak ada posisi terbuka di semua akun.</div>`}
 // Eksposur per Simbol x Akun (matriks/heatmap, diminta pengguna 26 Des): baris = simbol, kolom = akun, warna = intensitas jumlah posisi terbuka.
-function ccExpoMatrix(accs){const perAcc={},syms=new Set();
+function ccExpoMatrix(accs){
+ // -- akun yang sedang ada posisi terbuka ditaruh di kolom kiri duluan, biar tidak perlu geser buat lihat yang aktif (28 Des) --
+ const posN=a=>((a.report&&a.report.positions)||[]).length;
+ accs=[...accs].sort((a,b)=>posN(b)-posN(a));
+ const perAcc={},syms=new Set();
  accs.forEach(a=>{const m=perAcc[a.login]={};((a.report&&a.report.positions)||[]).forEach(p=>{syms.add(p.s);const o=m[p.s]=m[p.s]||{n:0,pr:0,b:0,sN:0,prB:0,prS:0};o.n++;o.pr+=+p.pr||0;if(p.side==='BUY'){o.b++;o.prB+=+p.pr||0}else{o.sN++;o.prS+=+p.pr||0}})});
  const symList=[...syms].sort();
  if(!symList.length)return`<div class="mu" style="padding:34px 0;text-align:center">Tidak ada posisi terbuka di semua akun.</div>`;
@@ -911,7 +915,7 @@ function ccExpoMatrix(accs){const perAcc={},syms=new Set();
  const head=accs.map((a,i)=>`<th style="padding:4px 6px;font-size:10px;font-weight:700;color:${CCC[i%CCC.length]};white-space:nowrap">${esc((a.name||String(a.login)).slice(0,10))}</th>`).join('');
  const body=symList.map(s=>{
   const cells=accs.map(a=>{const o=perAcc[a.login][s];const v=o?o.n:0,t=v/mx,bg=v?`rgba(56,189,248,${(0.14+t*0.6).toFixed(2)})`:'transparent',win=v&&o.pr>0,lose=v&&o.pr<0,col=lose?'var(--dn)':win?'var(--up)':'var(--mu)',pl=v?ccSg(Math.round(o.pr)):'',emo=win?'🚀':lose?'📉':'';
-   const dirBadge=v?`<div style="font-size:8.5px;opacity:.85;margin-top:1px;white-space:nowrap">${o.b?`<span style="color:var(--up)">🟢${o.b}</span>`:''}${o.b&&o.sN?' · ':''}${o.sN?`<span style="color:var(--dn)">🔴${o.sN}</span>`:''}</div>`:'';
+   const dirBadge=v?`<div style="display:flex;gap:3px;justify-content:center;margin-top:2px;white-space:nowrap">${o.b?`<span style="font-size:8.5px;font-weight:800;letter-spacing:.3px;padding:1px 4px;border-radius:4px;background:rgba(52,211,153,.22);color:var(--up)">▲BUY ${o.b}</span>`:''}${o.sN?`<span style="font-size:8.5px;font-weight:800;letter-spacing:.3px;padding:1px 4px;border-radius:4px;background:rgba(251,113,133,.22);color:var(--dn)">▼SELL ${o.sN}</span>`:''}</div>`:'';
    return`<td style="text-align:center;padding:6px 5px;background:${bg};border-radius:5px" title="${v?v+'x ('+o.b+' BUY · '+o.sN+' SELL), P/L berjalan '+pl+(o.b&&o.sN?' (BUY '+ccSg(Math.round(o.prB))+', SELL '+ccSg(Math.round(o.prS))+')':''):'tidak ada posisi'}">${v?`<div class="expCell ${win?'expWin':lose?'expLose':''}"><div style="font-size:11.5px;font-weight:700;color:${col}">${emo} ${v>1?v+'× ':''}${pl}</div>${dirBadge}</div>`:'<span style="color:inherit">·</span>'}</td>`}).join('');
   return`<tr><td style="padding:5px 6px;font-size:11.5px;font-weight:700;white-space:nowrap">${symHTML(s)}</td>${cells}</tr>`}).join('');
  return`<div id="ccExpoScroll" style="overflow-x:auto"><table style="width:100%;border-collapse:separate;border-spacing:3px"><tr><th></th>${head}</tr>${body}</table></div>`}
