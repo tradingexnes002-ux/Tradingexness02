@@ -114,6 +114,12 @@ details.sec:not([open]){background:rgba(255,255,255,.015)}
 .fcConf-tinggi{background:rgba(46,229,157,.18);color:var(--up)}
 .fcConf-sedang{background:rgba(255,192,77,.18);color:var(--wa)}
 @media(max-width:640px){.fcRow{grid-template-columns:1fr}}
+/* Eksposur per Simbol x Akun: emoji animasi loop biar jelas & seru dilihat waktu untung/rugi (28 Des) */
+.expCell{display:inline-flex;flex-direction:column;align-items:center}
+.expWin{animation:expWinLoop 1.3s ease-in-out infinite}
+@keyframes expWinLoop{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-2px) scale(1.09)}}
+.expLose{animation:expLoseLoop 1.5s ease-in-out infinite}
+@keyframes expLoseLoop{0%,100%{transform:translateX(0) rotate(0)}20%{transform:translateX(-1.5px) rotate(-2deg)}40%{transform:translateX(1.5px) rotate(2deg)}60%{transform:translateX(-1px) rotate(-1deg)}80%{transform:translateX(1px) rotate(1deg)}}
 /* mini-chart animasi loop: menggambarkan potensi break / pola terbentuk / pola baru selesai */
 .fcMini{width:40px;height:30px;flex:0 0 auto}
 .fcMini .fcLvl{stroke:rgba(255,255,255,.35);stroke-dasharray:3 2;stroke-width:1}
@@ -138,24 +144,6 @@ details.sec:not([open]){background:rgba(255,255,255,.015)}
 .vwSw button{padding:6px 9px;font-size:12px;border-radius:8px;border:none;background:transparent;color:var(--mu);cursor:pointer;white-space:nowrap}
 .vwSw button.on{background:var(--ac);color:#fff;font-weight:700}
 .vwSw button:not(.on):hover{color:var(--tx)}
-/* ===== Shortcut navigasi global: nempel kiri di PC, jadi app-bar bawah di HP ===== */
-body{padding-left:58px}
-#globalNav{position:fixed;top:0;left:0;bottom:0;width:58px;z-index:60;display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:8px 4px;overflow-y:auto;background:var(--cd);border-right:1px solid var(--bd);box-shadow:2px 0 14px rgba(0,0,0,.25)}
-#globalNav a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:7px 2px;border-radius:10px;text-decoration:none;color:var(--mu);font-size:9.5px;line-height:1.1;text-align:center;cursor:pointer;flex-shrink:0}
-#globalNav a .ic{font-size:17px;line-height:1}
-#globalNav a:hover{background:rgba(255,255,255,.06);color:var(--tx)}
-#globalNav a.on{background:rgba(56,189,248,.16);color:var(--ac);font-weight:700}
-#globalNav .gnDiv{height:1px;background:var(--bd);margin:4px 6px}
-@media(max-width:759px){
-  body{padding-left:0!important;padding-bottom:62px!important}
-  #globalNav{top:auto;bottom:0;left:0;right:0;width:auto;height:62px;flex-direction:row;align-items:center;border-right:none;border-top:1px solid var(--bd);box-shadow:0 -2px 14px rgba(0,0,0,.3)}
-  #globalNav a{flex:0 0 auto;min-width:56px;padding:6px 4px}
-  #globalNav .gnDiv{width:1px;height:28px;margin:0 2px}
-}
-html[data-view="pc"] body{padding-left:58px!important;padding-bottom:0!important}
-html[data-view="pc"] #globalNav{top:0!important;bottom:0!important;left:0!important;right:auto!important;width:58px!important;height:auto!important;flex-direction:column!important;border-top:none!important;border-right:1px solid var(--bd)!important}
-html[data-view="hp"] body{padding-left:0!important;padding-bottom:62px!important}
-html[data-view="hp"] #globalNav{top:auto!important;bottom:0!important;left:0!important;right:0!important;width:auto!important;height:62px!important;flex-direction:row!important;border-right:none!important;border-top:1px solid var(--bd)!important}
 /* -- paksa tata letak HP (ponsel: ringkas 1-2 kolom) di layar berapa pun -- */
 html[data-view="hp"] .g2{grid-template-columns:1fr!important}
 html[data-view="hp"] .p{font-size:26px!important}
@@ -281,23 +269,7 @@ html[data-theme="light"] .pl{background:linear-gradient(160deg,#0b78c91a,var(--c
 .pkr .meta b{color:inherit}.pkr button{grid-column:2;grid-row:1/3;align-self:center}
 .ccPkM footer{padding:10px 16px;border-top:1px solid var(--bd);display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px}
 @media(max-width:640px){.ccPk{padding:0}.ccPkM{max-height:100vh;height:100%;border-radius:0}}
-</style><script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script></head><body><nav id="globalNav">
-<a data-jump="cc"><span class="ic">🏦</span>Akun</a>
-<a data-jump="mt5Panel"><span class="ic">🌉</span>Bridge</a>
-<a data-jump="tw"><span class="ic">🗼</span>Tower</a>
-<span class="gnDiv"></span>
-<a data-jump="god62"><span class="ic">🧪</span>God62</a>
-<a data-jump="macd"><span class="ic">📈</span>MACD</a>
-<a data-jump="candle"><span class="ic">🕯️</span>Pola</a>
-<a data-jump="wr"><span class="ic">🔧</span>WR+</a>
-<a data-jump="trend5m"><span class="ic">🏃</span>TrenM5</a>
-<a data-jump="aiadapt"><span class="ic">🧠</span>Adaptif</a>
-<a data-jump="learn"><span class="ic">📚</span>Belajar</a>
-<a data-jump="nison"><span class="ic">📖</span>Nison</a>
-<a data-jump="combo"><span class="ic">🧬</span>Gabung</a>
-<a data-jump="upgrade10"><span class="ic">⬆️</span>Upgrade10</a>
-<a data-jump="neo"><span class="ic">⚡</span>Upgrade</a>
-</nav><div class="w">
+</style><script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script></head><body><div class="w">
 <header class="top"><div class="brand"><div class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></div><div><h1>Trading AI Monitor</h1><div class="mu">Forex &amp; saham · harga hampir realtime · rencana AI diperiksa kode</div></div></div><div class="hr"><div class="ses" id="ses"></div><div class="clk" id="clk"></div><div class="vwSw" id="vwSw" title="Paksa konfigurasi tampilan, lepas dari lebar layar sebenarnya"><button data-vw="auto">Otomatis</button><button data-vw="hp">📱 HP</button><button data-vw="pc">🖥️ PC</button></div><button id="themeBtn" class="themeBtn" title="Ganti tampilan gelap/terang">🌙</button></div></header>
 <section id="cc" class="ownerOnly" style="display:none"></section>
 <div class="bar panel"><button id="t-forex" class="on">Forex</button><button id="t-saham">Saham</button>
@@ -330,16 +302,13 @@ document.addEventListener('DOMContentLoaded',()=>{const b=document.getElementByI
 function applyView(v){document.documentElement.setAttribute('data-view',v);document.querySelectorAll('#vwSw button').forEach(b=>b.classList.toggle('on',b.dataset.vw===v))}
 applyView(L('viewMode','auto'));
 document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('#vwSw button').forEach(b=>b.onclick=()=>{S('viewMode',b.dataset.vw);applyView(b.dataset.vw)})});
-// ---- Shortcut navigasi global: lompat ke bagian (28 Des) ----
-function gnJump(sec){
-  const topIds={cc:1,mt5Panel:1,tw:1};
-  const el=topIds[sec]?document.getElementById(sec):document.querySelector(`#lab details.sec[data-sec="${sec}"]`);
+// ---- Lompat ke tab Lab tertentu (dipakai oleh #ccRail, lihat ccRailBuild/ccRail) ----
+function labSecJump(sec){
+  const el=document.querySelector(`#lab details.sec[data-sec="${sec}"]`);
   if(!el)return;
-  if(el.tagName==='DETAILS'&&!el.open){el.open=true;S('labSec_'+sec,1)}
+  if(!el.open){el.open=true;S('labSec_'+sec,1)}
   el.scrollIntoView({behavior:'smooth',block:'start'});
-  document.querySelectorAll('#globalNav a').forEach(a=>a.classList.toggle('on',a.dataset.jump===sec));
 }
-document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('#globalNav a').forEach(a=>a.onclick=()=>gnJump(a.dataset.jump))});
 let tab='forex',wl=L('wl',{forex:{'EUR/USD':1,'GBP/USD':1,'USD/JPY':1,'XAU/USD':1},saham:{AAPL:1,NVDA:1,MSFT:0,TSLA:0}}),data={},tm,tgt,seen={},twSyncing=false,twInitialized=false;
 const symKey=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 function activeWatchSymbols(){const a=[];Object.keys(wl).forEach(t=>Object.keys(wl[t]||{}).forEach(s=>{if(wl[t][s])a.push({s,a:t})}));const seen=new Set();return a.filter(x=>{const k=symKey(x.s);if(!k||seen.has(k))return false;seen.add(k);return true}).slice(0,6)}
@@ -935,16 +904,17 @@ function ccExpo(accs){const m={};accs.forEach(a=>((a.report&&a.report.positions)
  return L.length?L.map(([s,o])=>`<div class="xb"><span>${symHTML(s)}</span><div class="bar2"><i style="width:${o.n/mx*100}%;background:${o.pr>=0?'var(--up)':'var(--dn)'}"></i></div><span class="mu" style="font-family:ui-monospace,monospace;font-size:11.5px">${o.n}× ${o.b?o.b+'B':''}${o.b&&o.s?'/':''}${o.s?o.s+'S':''} · <span class="${o.pr>=0?'up':'dn'}">${ccSg(Math.round(o.pr))}</span></span></div>`).join(''):`<div class="mu" style="padding:34px 0;text-align:center">Tidak ada posisi terbuka di semua akun.</div>`}
 // Eksposur per Simbol x Akun (matriks/heatmap, diminta pengguna 26 Des): baris = simbol, kolom = akun, warna = intensitas jumlah posisi terbuka.
 function ccExpoMatrix(accs){const perAcc={},syms=new Set();
- accs.forEach(a=>{const m=perAcc[a.login]={};((a.report&&a.report.positions)||[]).forEach(p=>{syms.add(p.s);const o=m[p.s]=m[p.s]||{n:0,pr:0};o.n++;o.pr+=+p.pr||0})});
+ accs.forEach(a=>{const m=perAcc[a.login]={};((a.report&&a.report.positions)||[]).forEach(p=>{syms.add(p.s);const o=m[p.s]=m[p.s]||{n:0,pr:0,b:0,sN:0,prB:0,prS:0};o.n++;o.pr+=+p.pr||0;if(p.side==='BUY'){o.b++;o.prB+=+p.pr||0}else{o.sN++;o.prS+=+p.pr||0}})});
  const symList=[...syms].sort();
  if(!symList.length)return`<div class="mu" style="padding:34px 0;text-align:center">Tidak ada posisi terbuka di semua akun.</div>`;
  const mx=Math.max(1,...symList.flatMap(s=>accs.map(a=>(perAcc[a.login][s]||{}).n||0)));
  const head=accs.map((a,i)=>`<th style="padding:4px 6px;font-size:10px;font-weight:700;color:${CCC[i%CCC.length]};white-space:nowrap">${esc((a.name||String(a.login)).slice(0,10))}</th>`).join('');
  const body=symList.map(s=>{
-  const cells=accs.map(a=>{const o=perAcc[a.login][s];const v=o?o.n:0,t=v/mx,bg=v?`rgba(56,189,248,${(0.14+t*0.6).toFixed(2)})`:'transparent',col=v&&o.pr<0?'var(--dn)':v?'var(--up)':'var(--mu)',pl=v?ccSg(Math.round(o.pr)):'';
-   return`<td style="text-align:center;padding:6px 5px;background:${bg};border-radius:5px" title="${v?v+'x, P/L berjalan '+pl:'tidak ada posisi'}">${v?`<div style="font-size:11.5px;font-weight:700;color:${col}">${v>1?v+'× ':''}${pl}</div>`:'<span style="color:inherit">·</span>'}</td>`}).join('');
+  const cells=accs.map(a=>{const o=perAcc[a.login][s];const v=o?o.n:0,t=v/mx,bg=v?`rgba(56,189,248,${(0.14+t*0.6).toFixed(2)})`:'transparent',win=v&&o.pr>0,lose=v&&o.pr<0,col=lose?'var(--dn)':win?'var(--up)':'var(--mu)',pl=v?ccSg(Math.round(o.pr)):'',emo=win?'🚀':lose?'📉':'';
+   const dirBadge=v?`<div style="font-size:8.5px;opacity:.85;margin-top:1px;white-space:nowrap">${o.b?`<span style="color:var(--up)">🟢${o.b}</span>`:''}${o.b&&o.sN?' · ':''}${o.sN?`<span style="color:var(--dn)">🔴${o.sN}</span>`:''}</div>`:'';
+   return`<td style="text-align:center;padding:6px 5px;background:${bg};border-radius:5px" title="${v?v+'x ('+o.b+' BUY · '+o.sN+' SELL), P/L berjalan '+pl+(o.b&&o.sN?' (BUY '+ccSg(Math.round(o.prB))+', SELL '+ccSg(Math.round(o.prS))+')':''):'tidak ada posisi'}">${v?`<div class="expCell ${win?'expWin':lose?'expLose':''}"><div style="font-size:11.5px;font-weight:700;color:${col}">${emo} ${v>1?v+'× ':''}${pl}</div>${dirBadge}</div>`:'<span style="color:inherit">·</span>'}</td>`}).join('');
   return`<tr><td style="padding:5px 6px;font-size:11.5px;font-weight:700;white-space:nowrap">${symHTML(s)}</td>${cells}</tr>`}).join('');
- return`<div style="overflow-x:auto"><table style="width:100%;border-collapse:separate;border-spacing:3px"><tr><th></th>${head}</tr>${body}</table></div>`}
+ return`<div id="ccExpoScroll" style="overflow-x:auto"><table style="width:100%;border-collapse:separate;border-spacing:3px"><tr><th></th>${head}</tr>${body}</table></div>`}
 function ccReadyPill(a){const r=a.readiness;if(!r)return`<span class="pill off">–</span>`;const c=r.verdict==='SIAP'?'ok':r.verdict==='LAYAK DICOBA'?'warn':r.verdict==='TIDAK DISARANKAN'?'bad':'off';return`<span class="pill ${c}" title="${esc(r.checks.map(x=>(x.ok===true?'✓ ':x.ok===false?'✗ ':'? ')+x.label).join('\n'))}">${r.verdict==='DATA KURANG'?r.n+'/30 trade':r.verdict}</span>`}
 function ccReady(a,cur){const r=a.readiness;if(!r)return`<div class="rd mu">Kesiapan dinilai setelah mode DRY-RUN atau LIVE dinyalakan. Mode LIVE bisa langsung dipilih kapan saja.</div>`;
  const pc=Math.min(100,r.n/30*100),vc=r.verdict==='SIAP'?'var(--up)':r.verdict==='LAYAK DICOBA'?'var(--wa)':r.verdict==='TIDAK DISARANKAN'?'var(--dn)':'var(--mu)',ic=x=>x===true?'<span class="up">✓</span>':x===false?'<span class="dn">✗</span>':'<span class="mu">○</span>';
@@ -983,12 +953,17 @@ function ccHTML(d){const A=d.accounts,rep=A.filter(a=>a.report),cur=(rep[0]||{re
  return`<div id="ccTop"><div class="ccH"><h2>Pusat Komando Akun<small>${A.length} akun terdaftar · satu server · ${on}/${A.length} online · pembaruan tiap 10 detik</small></h2><div class="ccBtns"><span class="mu" style="align-self:center;font-size:11.5px">Profil risiko semua akun:</span>${Object.keys(d.presets).map(k=>`<button data-ccpreset="${k}">${k[0].toUpperCase()+k.slice(1)} ${d.presets[k].riskPct}%</button>`).join('')}<button data-ccplan>Rencana ${Math.min(5,Math.max(A.length,1))} akun otomatis</button></div></div>
  ${warn.length?`<div class="ccWarn"><b>Gerbang server:</b> ${warn.join(' · ')}. Order LIVE tidak akan keluar sampai ini diaktifkan di Netlify (Environment variables).</div>`:''}
  <div class="ccK" style="margin-top:10px">${kc('Total ekuitas',mixed?ccMixedSum(rep,'eq'):ccN(eq,cur),mixed?rep.length+' akun, mata uang campuran (dijumlah per mata uang)':rep.length+' akun melapor',ccSpark(spE,'#38bdf8'))}${kc('P/L hari ini',mixed?ccMixedSum(rep,'pnl'):ccSg(Math.round(pnl)),mixed?'per mata uang (akun campuran)':(pp!=null?ccSg(+pp.toFixed(2))+'% dari awal hari':'menunggu data'),ccSpark(spE?spE.map((v,i,ar)=>v-ar[0]):null,pnl>=0?'#34d399':'#fb7185'),pnl>0?'var(--up)':pnl<0?'var(--dn)':'')}${kc('Posisi aktif',act+' / '+(cap||'–'),'posisi + order di semua akun aktif')}${kc('Akun online',on+' / '+A.length,A.length-on>0?(A.length-on)+' akun tidak melapor':'semua EA terhubung',null,on===A.length&&A.length?'var(--up)':on?'var(--wa)':'var(--dn)')}${kc('Eksekusi',nL+' LIVE · '+nD+' DRY',(A.length-nL-nD)+' akun OFF',null,nL?'var(--dn)':'')}</div>
- <div class="ccG"><div class="cp"><h3>Arus ekuitas · perubahan % sejak awal data</h3><div class="sub">Garis putih = gabungan semua akun; garis berwarna = tiap akun</div>${ccChart(A)}</div>
- <div class="cp"><h3>Eksposur per Simbol × Akun</h3><div class="sub">Jumlah posisi terbuka per akun · warna = intensitas, hijau/merah = P/L berjalan</div>${ccExpoMatrix(A)}</div></div>
+ <div class="ccG"><div class="cp"><h3>Eksposur per Simbol × Akun</h3><div class="sub">Jumlah posisi terbuka per akun · warna = intensitas, hijau/merah = P/L berjalan</div>${ccExpoMatrix(A)}</div>
+ <div class="cp"><h3>Arus ekuitas · perubahan % sejak awal data</h3><div class="sub">Garis putih = gabungan semua akun; garis berwarna = tiap akun</div>${ccChart(A)}</div></div>
  <div class="cp" id="ccMat" style="margin-top:12px;overflow-x:auto"><h3>Matriks risiko akun</h3><div class="sub">Arahkan kursor ke status untuk melihat alasannya</div><table class="ccT"><tr><th>Akun</th><th>Mode</th><th class="n">Ekuitas</th><th class="n">P/L hari ini</th><th>Tren</th><th class="n">WR</th><th class="n">Trade</th><th class="n">Risiko</th><th>Rugi harian</th><th>Varian</th><th>Kesiapan</th><th>Status</th></tr>${rows||'<tr><td colspan="12" class="mu" style="padding:20px;text-align:center">Belum ada akun. Pasang EA di MT5 tiap akun (lihat PANDUAN_MULTI_AKUN.md); akun muncul otomatis begitu EA melapor.</td></tr>'}</table></div></div>
  <div id="ccAcs"><div class="acs">${cards}</div></div>`}
 async function ccLoad(post){if(ccBusy)return;ccBusy=true;try{ccD=await api('accounts',post?{method:'POST',body:JSON.stringify(post)}:{});const el=$('cc');if(!el)return;el.style.display='';const foc=el.contains(document.activeElement)&&/INPUT|SELECT/.test(document.activeElement.tagName);
- if(!el.firstChild){el.innerHTML=ccHTML(ccD);ccBindChart()}else{const t=document.createElement('div');t.innerHTML=ccHTML(ccD);$('ccTop').replaceWith(t.querySelector('#ccTop'));if(!foc&&!ccDirty)$('ccAcs').replaceWith(t.querySelector('#ccAcs'));ccBindChart()}}
+ if(!el.firstChild){el.innerHTML=ccHTML(ccD);ccBindChart()}else{const t=document.createElement('div');t.innerHTML=ccHTML(ccD);
+  // -- simpan posisi scroll horizontal tabel eksposur SEBELUM diganti, biar tidak "lompat ke kiri" tiap refresh --
+  const scrollKeep=['ccExpoScroll'].map(id=>[id,$(id)]).filter(([,n])=>n).map(([id,n])=>[id,n.scrollLeft]);
+  $('ccTop').replaceWith(t.querySelector('#ccTop'));if(!foc&&!ccDirty)$('ccAcs').replaceWith(t.querySelector('#ccAcs'));
+  scrollKeep.forEach(([id,sl])=>{const n=$(id);if(n)n.scrollLeft=sl});
+  ccBindChart()}}
  catch(e){const el=$('cc');if(el&&/401|password|Password/.test(e.message))el.style.display='none';else if(el&&!el.firstChild)el.innerHTML=`<div class="ccWarn">Pusat Komando: ${esc(e.message)}</div>`}finally{ccBusy=false}}
 
 function ccQk(f,vals,cur){return`<div class="qk" data-qk="${f}">${vals.map(v=>`<button type="button" data-v="${v}" class="${+cur===v?'on':''}${(f==='riskPct'&&v>2)||(f==='maxLossPct'&&v>10)?' hi':''}">${v}</button>`).join('')}</div>`}
@@ -996,11 +971,14 @@ function ccQkSync(box,f){const i=box.querySelector(`[data-f="${f}"]`),q=box.quer
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('.qk button');if(!b)return;e.preventDefault();e.stopPropagation();const q=b.closest('.qk'),box=b.closest('[data-ac]'),f=q.dataset.qk,i=box.querySelector(`[data-f="${f}"]`);i.value=b.dataset.v;ccDirty=true;ccQkSync(box,f)},true);
 document.addEventListener('input',e=>{const t=e.target;if(t.dataset&&t.dataset.f&&t.closest&&t.closest('[data-ac]'))ccQkSync(t.closest('[data-ac]'),t.dataset.f)});
 let ccRailSig='',ccIO=null;
-function ccRail(){if(!ccD)return;let r=$('ccRail');if(!r){r=document.createElement('div');r.id='ccRail';document.body.appendChild(r);r.addEventListener('click',e=>{if(e.target.closest('.rt')){r.classList.toggle('open');return}const b=e.target.closest('[data-go]');if(!b)return;const t=b.dataset.go==='top'?document.getElementById('cc'):document.getElementById(b.dataset.go);if(t)t.scrollIntoView({behavior:'smooth',block:'start'});if(innerWidth<900)r.classList.remove('open')})}
+function ccRail(){if(!ccD)return;let r=$('ccRail');if(!r){r=document.createElement('div');r.id='ccRail';document.body.appendChild(r);r.addEventListener('click',e=>{if(e.target.closest('.rt')){r.classList.toggle('open');return}const b=e.target.closest('[data-go]');if(!b)return;const go=b.dataset.go;
+  if(go.startsWith('labsec:')){labSecJump(go.slice(7))}else{const t=go==='top'?document.getElementById('cc'):document.getElementById(go);if(t)t.scrollIntoView({behavior:'smooth',block:'start'})}
+  if(innerWidth<900)r.classList.remove('open')})}
  const A=ccD.accounts,sig=A.map(a=>a.login+'|'+(a.name||'')+'|'+a.mode).join(',');if(sig!==ccRailSig){ccRailSig=sig;ccRailBuild(r,A)}ccRailWatch(r)}
 function ccRailBuild(r,A){
  const sec=[['top','⬆ Atas'],['ccMat','Matriks risiko'],['mt5Panel','Panel MT5'],['twDesk','Trading Desk'],['labP','Lab varian']].filter(([id])=>id==='top'||document.getElementById(id));
- r.innerHTML=`<div class="rp"><h4>Akun</h4>${A.map((a,i)=>`<button data-go="ac-${a.login}" title="${esc(a.name||a.login)}"><i style="background:${CCC[i%CCC.length]}"></i>${esc((a.name||a.login).replace(/^Akun\s+/,'').slice(0,16))}${a.mode==='live'?' 🔴':''}</button>`).join('')}<h4>Bagian</h4>${sec.map(([id,l])=>`<button data-go="${id}">${l}</button>`).join('')}</div><button class="rt" type="button" aria-label="Pintasan">☰</button>`;
+ const labSec=[['god62','🧪 God62'],['macd','📈 MACD'],['candle','🕯️ Pola'],['wr','🔧 WR+'],['trend5m','🏃 TrenM5'],['aiadapt','🧠 Adaptif'],['learn','📚 Belajar'],['nison','📖 Nison'],['combo','🧬 Gabung'],['upgrade10','⬆️ Upgrade10'],['neo','⚡ Upgrade']].filter(([id])=>document.querySelector(`#lab details.sec[data-sec="${id}"]`));
+ r.innerHTML=`<div class="rp"><h4>Akun</h4>${A.map((a,i)=>`<button data-go="ac-${a.login}" title="${esc(a.name||a.login)}"><i style="background:${CCC[i%CCC.length]}"></i>${esc((a.name||a.login).replace(/^Akun\s+/,'').slice(0,16))}${a.mode==='live'?' 🔴':''}</button>`).join('')}<h4>Bagian</h4>${sec.map(([id,l])=>`<button data-go="${id}">${l}</button>`).join('')}${labSec.length?`<h4>Lab varian</h4>${labSec.map(([id,l])=>`<button data-go="labsec:${id}">${l}</button>`).join('')}`:''}</div><button class="rt" type="button" aria-label="Pintasan">☰</button>`;
 }
 function ccRailWatch(r){if(ccIO)ccIO.disconnect();if('IntersectionObserver' in window){ccIO=new IntersectionObserver(es=>{es.forEach(x=>{if(x.isIntersecting){r.querySelectorAll('.rp button').forEach(b=>b.classList.toggle('on',b.dataset.go===x.target.id))}})},{rootMargin:'-20% 0px -65% 0px'});document.querySelectorAll('#ccAcs [data-ac]').forEach(n=>ccIO.observe(n))}}
 function ccPlan(){const vs=ccVariants().filter(v=>v.P&&(v.n||0)>=20&&(v.exp||0)>0),seen=new Set(),pick=[];for(const v of vs){const P=v.P,k=P.macdFast+'/'+P.macdSlow+'/'+((P.patternAdaptive&&P.patternAdaptive.adxMin)||'')+'/'+(P.beR||0);if(seen.has(k))continue;seen.add(k);pick.push(v);if(pick.length>=ccD.accounts.length)break}
