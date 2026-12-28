@@ -238,6 +238,11 @@ html[data-theme="light"] .pl{background:linear-gradient(160deg,#0b78c91a,var(--c
 .qk button{padding:4px 9px;font-size:11.5px;border-radius:7px;border:1px solid var(--bd);background:var(--so);color:var(--tx);cursor:pointer;font-weight:600;letter-spacing:0;text-transform:none;min-width:34px}
 .qk button.on{border-color:var(--ac);color:var(--ac);background:rgba(56,189,248,.12)}
 .qk button.hi{color:var(--wa)}
+/* Diminta pengguna 29 Des: tombol shortcut kedua di bawah (pojok kanan bawah), biar gampang dijangkau jempol di HP tanpa harus raih ke tengah kiri */
+#ccFab{position:fixed;right:14px;bottom:16px;z-index:901;width:50px;height:50px;border-radius:50%;border:1px solid var(--bd);background:var(--ac);color:#04121f;font-size:20px;line-height:1;cursor:pointer;box-shadow:0 6px 22px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center}
+@media (min-width:900px){#ccFab{display:none!important}}
+html[data-view="pc"] #ccFab{display:none!important}
+html[data-view="hp"] #ccFab{display:flex!important}
 #ccRail{position:fixed;left:0;top:50%;transform:translateY(-50%);z-index:900;display:flex;align-items:center;font-size:12px}
 #ccRail .rt{width:26px;height:64px;border:1px solid var(--bd);border-left:0;border-radius:0 10px 10px 0;background:var(--cd);color:var(--ac);cursor:pointer;font-size:15px;padding:0;box-shadow:0 4px 18px rgba(0,0,0,.35)}
 #ccRail .rp{display:none;flex-direction:column;gap:2px;max-height:72vh;overflow-y:auto;width:168px;padding:8px;border:1px solid var(--bd);border-left:0;border-radius:0 12px 12px 0;background:var(--cd);box-shadow:0 8px 28px rgba(0,0,0,.45)}
@@ -912,13 +917,15 @@ function ccExpoMatrix(accs){
  const symList=[...syms].sort();
  if(!symList.length)return`<div class="mu" style="padding:34px 0;text-align:center">Tidak ada posisi terbuka di semua akun.</div>`;
  const mx=Math.max(1,...symList.flatMap(s=>accs.map(a=>(perAcc[a.login][s]||{}).n||0)));
- const head=accs.map((a,i)=>`<th style="padding:4px 6px;font-size:10px;font-weight:700;color:${CCC[i%CCC.length]};white-space:nowrap">${esc((a.name||String(a.login)).slice(0,10))}</th>`).join('');
+ // kolom akun dibuat rata lebar (tidak melar ngikut isi) biar rapi di layar HP sempit; nama akun dipotong lebih pendek + title penuh buat hover
+ const nAcc=Math.max(1,accs.length),accW=(86/nAcc).toFixed(2);
+ const head=accs.map((a,i)=>`<th style="width:${accW}%;padding:3px 2px;font-size:9px;font-weight:700;color:${CCC[i%CCC.length]};white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(a.name||String(a.login))}">${esc((a.name||String(a.login)).replace(/^Akun\s+/i,'').slice(0,6))}</th>`).join('');
  const body=symList.map(s=>{
   const cells=accs.map(a=>{const o=perAcc[a.login][s];const v=o?o.n:0,t=v/mx,bg=v?`rgba(56,189,248,${(0.14+t*0.6).toFixed(2)})`:'transparent',win=v&&o.pr>0,lose=v&&o.pr<0,col=lose?'var(--dn)':win?'var(--up)':'var(--mu)',pl=v?ccSg(Math.round(o.pr)):'',emo=win?'🚀':lose?'📉':'';
-   const dirBadge=v?`<div style="display:flex;gap:3px;justify-content:center;margin-top:2px;white-space:nowrap">${o.b?`<span style="font-size:8.5px;font-weight:800;letter-spacing:.3px;padding:1px 4px;border-radius:4px;background:rgba(52,211,153,.22);color:var(--up)">▲BUY ${o.b}</span>`:''}${o.sN?`<span style="font-size:8.5px;font-weight:800;letter-spacing:.3px;padding:1px 4px;border-radius:4px;background:rgba(251,113,133,.22);color:var(--dn)">▼SELL ${o.sN}</span>`:''}</div>`:'';
-   return`<td style="text-align:center;padding:6px 5px;background:${bg};border-radius:5px" title="${v?v+'x ('+o.b+' BUY · '+o.sN+' SELL), P/L berjalan '+pl+(o.b&&o.sN?' (BUY '+ccSg(Math.round(o.prB))+', SELL '+ccSg(Math.round(o.prS))+')':''):'tidak ada posisi'}">${v?`<div class="expCell ${win?'expWin':lose?'expLose':''}"><div style="font-size:11.5px;font-weight:700;color:${col}">${emo} ${v>1?v+'× ':''}${pl}</div>${dirBadge}</div>`:'<span style="color:inherit">·</span>'}</td>`}).join('');
-  return`<tr><td style="padding:5px 6px;font-size:11.5px;font-weight:700;white-space:nowrap">${symHTML(s)}</td>${cells}</tr>`}).join('');
- return`<div id="ccExpoScroll" style="overflow-x:auto"><table style="width:100%;border-collapse:separate;border-spacing:3px"><tr><th></th>${head}</tr>${body}</table></div>`}
+   const dirBadge=v?`<div style="display:flex;gap:2px;flex-wrap:wrap;justify-content:center;margin-top:1px;line-height:1.3">${o.b?`<span style="font-size:7px;font-weight:800;padding:0 3px;border-radius:3px;background:rgba(52,211,153,.22);color:var(--up);white-space:nowrap">▲BUY${o.b}</span>`:''}${o.sN?`<span style="font-size:7px;font-weight:800;padding:0 3px;border-radius:3px;background:rgba(251,113,133,.22);color:var(--dn);white-space:nowrap">▼SELL${o.sN}</span>`:''}</div>`:'';
+   return`<td style="width:${accW}%;text-align:center;padding:4px 2px;background:${bg};border-radius:4px;overflow:hidden" title="${v?v+'x ('+o.b+' BUY · '+o.sN+' SELL), P/L berjalan '+pl+(o.b&&o.sN?' (BUY '+ccSg(Math.round(o.prB))+', SELL '+ccSg(Math.round(o.prS))+')':''):'tidak ada posisi'}">${v?`<div class="expCell ${win?'expWin':lose?'expLose':''}"><div style="font-size:10px;font-weight:700;color:${col};white-space:nowrap">${emo} ${v>1?v+'× ':''}${pl}</div>${dirBadge}</div>`:'<span style="color:inherit">·</span>'}</td>`}).join('');
+  return`<tr><td style="width:14%;padding:4px 3px;font-size:10px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${symHTML(s)}</td>${cells}</tr>`}).join('');
+ return`<div id="ccExpoScroll" style="overflow-x:auto"><table style="width:100%;min-width:${Math.max(340,60+nAcc*58)}px;table-layout:fixed;border-collapse:separate;border-spacing:2px"><tr><th style="width:14%"></th>${head}</tr>${body}</table></div>`}
 function ccReadyPill(a){const r=a.readiness;if(!r)return`<span class="pill off">–</span>`;const c=r.verdict==='SIAP'?'ok':r.verdict==='LAYAK DICOBA'?'warn':r.verdict==='TIDAK DISARANKAN'?'bad':'off';return`<span class="pill ${c}" title="${esc(r.checks.map(x=>(x.ok===true?'✓ ':x.ok===false?'✗ ':'? ')+x.label).join('\n'))}">${r.verdict==='DATA KURANG'?r.n+'/30 trade':r.verdict}</span>`}
 function ccReady(a,cur){const r=a.readiness;if(!r)return`<div class="rd mu">Kesiapan dinilai setelah mode DRY-RUN atau LIVE dinyalakan. Mode LIVE bisa langsung dipilih kapan saja.</div>`;
  const pc=Math.min(100,r.n/30*100),vc=r.verdict==='SIAP'?'var(--up)':r.verdict==='LAYAK DICOBA'?'var(--wa)':r.verdict==='TIDAK DISARANKAN'?'var(--dn)':'var(--mu)',ic=x=>x===true?'<span class="up">✓</span>':x===false?'<span class="dn">✗</span>':'<span class="mu">○</span>';
@@ -978,6 +985,7 @@ let ccRailSig='',ccIO=null;
 function ccRail(){if(!ccD)return;let r=$('ccRail');if(!r){r=document.createElement('div');r.id='ccRail';document.body.appendChild(r);r.addEventListener('click',e=>{if(e.target.closest('.rt')){r.classList.toggle('open');return}const b=e.target.closest('[data-go]');if(!b)return;const go=b.dataset.go;
   if(go.startsWith('labsec:')){labSecJump(go.slice(7))}else{const t=go==='top'?document.getElementById('cc'):document.getElementById(go);if(t)t.scrollIntoView({behavior:'smooth',block:'start'})}
   if(innerWidth<900)r.classList.remove('open')})}
+ let fab=$('ccFab');if(!fab){fab=document.createElement('button');fab.id='ccFab';fab.type='button';fab.setAttribute('aria-label','Pintasan');fab.textContent='☰';document.body.appendChild(fab);fab.addEventListener('click',()=>{r.classList.toggle('open')})}
  const A=ccD.accounts,sig=A.map(a=>a.login+'|'+(a.name||'')+'|'+a.mode).join(',');if(sig!==ccRailSig){ccRailSig=sig;ccRailBuild(r,A)}ccRailWatch(r)}
 function ccRailBuild(r,A){
  const sec=[['top','⬆ Atas'],['ccMat','Matriks risiko'],['mt5Panel','Panel MT5'],['twDesk','Trading Desk'],['labP','Lab varian']].filter(([id])=>id==='top'||document.getElementById(id));
