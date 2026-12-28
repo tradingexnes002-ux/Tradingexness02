@@ -4,7 +4,7 @@
 //| Orders are NEVER sent unless EnableExecution=true.                |
 //+------------------------------------------------------------------+
 #property strict
-#property version "1.70"
+#property version "1.72"
 #property description "AI Exness Bot - controlled execution bridge; demo-only by default"
 
 #include <Trade/Trade.mqh>
@@ -19,7 +19,6 @@ input string SpecSymbols         = "BTCUSDm,BNBUSDm,ETHUSDm,XAUUSDm"; // simbol 
 input bool   AllowMinLotOverBudget = true;  // jika lot minimum broker melebihi anggaran risiko, pakai lot minimum asal risiko aktual <= MaxRiskPctWithMinLot (bukan ditolak)
 input double MaxRiskPctWithMinLot  = 10.0;   // plafon keras risiko aktual (% ekuitas) saat dipaksa memakai lot minimum; di atas ini order tetap ditolak
 input int    MaxSpreadPoints     = 0;     // batas keras spread dalam point; 0 = nonaktif (angka tetap tidak cocok untuk semua simbol)
-input double MaxSpreadPctOfSL    = 15.0;  // tolak order jika spread melebihi persen ini dari jarak entry ke SL; 0 = nonaktif
 input int    MaxEntryDistancePoints = 500; // mode NEAR: tolak entry yang terlalu jauh dari harga (0 = tanpa batas)
 input int    PlanMaxDistancePoints  = 0;   // mode PLAN H1: batas jarak entry dari harga; 0 = tanpa batas (entry di zona jauh tidak ditolak)
 input int    PlanExpirySeconds      = 14400; // mode PLAN H1: pending LIMIT kedaluwarsa otomatis (default 4 jam)
@@ -32,8 +31,8 @@ input int    PollSeconds          = 3;
 input long   MagicNumber          = 20261120;
 input int    MaxActiveOrders      = 1;
 input bool   ReportAccount        = true;
-input int    MaxTotalActive       = 1;    // total posisi + order aktif milik EA ini
-input double MaxDailyLossPct      = 25.0;  // blokir order baru jika ekuitas turun sebesar ini dari awal hari (GMT)
+input int    MaxTotalActive       = 5;    // total posisi + order aktif milik EA ini (batas keras EA; batas per akun diatur di dashboard, harus <= ini)
+input double MaxDailyLossPct      = 50.0;  // blokir order baru jika ekuitas turun sebesar ini dari awal hari (GMT)
 input int    PendingExpirySeconds = 7200; // pending limit kedaluwarsa otomatis
 input bool   DryRun               = true; // true = validasi penuh dan hitung lot, tetapi TIDAK mengirim order
 
@@ -46,7 +45,7 @@ bool Http(const string method,const string url,const string body,string &answer)
    char data[],result[]; string result_headers;
    ArrayResize(data,0);
    if(method=="POST") { int n=StringToCharArray(body,data,0,WHOLE_ARRAY,CP_UTF8); if(n>0) ArrayResize(data,n-1); }
-   string headers="Content-Type: application/json\r\nx-ea-key: "+EaKey+"\r\n";
+   string headers="Content-Type: application/json\r\nx-ea-key: "+EaKey+"\r\nx-ea-account: "+(string)AccountInfoInteger(ACCOUNT_LOGIN)+"\r\n"; // nomor akun: server memisahkan antrean/laporan tiap akun (multi-akun)
    ResetLastError();
    int code=WebRequest(method,url,headers,10000,data,result,result_headers);
    if(code==-1){ Print("WebRequest error ",GetLastError(),". Tambahkan domain Netlify ke Tools > Options > Expert Advisors > Allow WebRequest."); return false; }
@@ -162,6 +161,39 @@ void ProcessClose(const string id,const string symbol)
    Ack(id,(done==found?"CLOSED":"FAILED"),"",IntegerToString(done)+"/"+IntegerToString(found)+" posisi ditutup");
 }
 
+// Memperketat SL posisi milik EA (impas / trailing dari M15 Lab). HANYA boleh mengetatkan SL (mengurangi risiko); TP tidak diubah; aman diulang.
+void ProcessModify(const string id,const string symbol,const double newSlIn)
+{
+   if(!EnableExecution){ Ack(id,"BLOCKED","","EA EnableExecution=false"); return; }
+   long mode=AccountInfoInteger(ACCOUNT_TRADE_MODE);
+   if(!AllowLiveAccount && mode!=ACCOUNT_TRADE_MODE_DEMO){ Ack(id,"BLOCKED","","Akun bukan DEMO; AllowLiveAccount=false"); return; }
+   if(!DryRun && (!TerminalInfoInteger(TERMINAL_CONNECTED) || !MQLInfoInteger(MQL_TRADE_ALLOWED) || !TerminalInfoInteger(TERMINAL_TRADE_ALLOWED))){ Ack(id,"BLOCKED","","Terminal/koneksi/Algo Trading tidak mengizinkan trading"); return; }
+   int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS); double point=SymbolInfoDouble(symbol,SYMBOL_POINT);
+   double newSl=NormalizeDouble(newSlIn,digits);
+   MqlTick tick; if(!SymbolInfoTick(symbol,tick)){ Ack(id,"FAILED","","Tidak ada tick untuk simbol ini"); return; }
+   double minGap=MathMax((double)SymbolInfoInteger(symbol,SYMBOL_TRADE_STOPS_LEVEL),(double)SymbolInfoInteger(symbol,SYMBOL_TRADE_FREEZE_LEVEL))*point;
+   trade.SetExpertMagicNumber(MagicNumber);
+   int found=0,done=0,skipped=0; string why="";
+   for(int j=PositionsTotal()-1;j>=0;j--)
+   {
+      ulong t=PositionGetTicket(j); if(t==0) continue;
+      if(PositionGetInteger(POSITION_MAGIC)!=MagicNumber || PositionGetString(POSITION_SYMBOL)!=symbol) continue;
+      found++;
+      bool buy=(PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY);
+      double curSl=PositionGetDouble(POSITION_SL), curTp=PositionGetDouble(POSITION_TP);
+      bool tighter=(curSl<=0.0) || (buy ? newSl>curSl : newSl<curSl);
+      if(!tighter){ skipped++; why="SL baru tidak lebih ketat dari SL sekarang"; continue; }
+      bool sideOk=(buy ? (newSl<tick.bid-minGap) : (newSl>tick.ask+minGap));
+      if(!sideOk){ skipped++; why="SL baru terlalu dekat atau melewati harga pasar"; continue; }
+      if(DryRun){ done++; continue; }
+      if(trade.PositionModify(t,newSl,curTp)) done++;
+   }
+   if(found==0){ Ack(id,"MODIFIED","","Tidak ada posisi terbuka (sudah selesai)"); return; }
+   if(DryRun){ Ack(id,"DRYRUN","","Perubahan SL tervalidasi untuk "+IntegerToString(done)+" posisi (DryRun=true, tidak diubah)"); return; }
+   if(done==found){ Ack(id,"MODIFIED","",IntegerToString(done)+" posisi, SL baru "+DoubleToString(newSl,digits)); return; }
+   Ack(id,(skipped>0 && done==0 ? "REJECTED" : "FAILED"),"",IntegerToString(done)+"/"+IntegerToString(found)+" diubah; "+why);
+}
+
 void ProcessCommand(const string line)
 {
    string p[]; int n=StringSplit(line,'|',p);
@@ -172,6 +204,7 @@ void ProcessCommand(const string line)
    double entry=StringToDouble(p[3]), sl=StringToDouble(p[4]), tp=StringToDouble(p[5]), riskPct=StringToDouble(p[6]);
    if(id!="" && symbol!="" && side=="CANCEL"){ ProcessCancel(id,symbol,(ulong)StringToInteger(p[3])); return; }
    if(id!="" && symbol!="" && side=="CLOSE"){ ProcessClose(id,symbol); return; }
+   if(id!="" && symbol!="" && side=="MODIFY"){ ProcessModify(id,symbol,sl); return; }
    if(id=="" || symbol=="" || (side!="BUY" && side!="SELL")){ Print("Command invalid: ",line); return; }
    if(!EnableExecution){ Ack(id,"BLOCKED","","EA EnableExecution=false"); return; }
    long mode=AccountInfoInteger(ACCOUNT_TRADE_MODE);
@@ -189,8 +222,6 @@ void ProcessCommand(const string line)
    if(tick.time<=0 || TimeCurrent()-(datetime)tick.time>MaxQuoteAgeSeconds){ Ack(id,"BLOCKED","","Quote MT5 kedaluwarsa; order dibatalkan untuk mencegah harga sumber lama"); return; }
    double spreadPrice=tick.ask-tick.bid, spread=spreadPrice/point;
    if(MaxSpreadPoints>0 && spread>MaxSpreadPoints){ Ack(id,"BLOCKED","","Spread "+DoubleToString(spread,0)+" point melebihi batas keras MaxSpreadPoints="+(string)MaxSpreadPoints); return; }
-   double slDist0=MathAbs(entry-sl);
-   if(MaxSpreadPctOfSL>0 && slDist0>0 && spreadPrice>slDist0*MaxSpreadPctOfSL/100.0){ Ack(id,"BLOCKED","","Spread terlalu besar: "+DoubleToString(spreadPrice/slDist0*100.0,1)+"% dari jarak SL (batas "+DoubleToString(MaxSpreadPctOfSL,1)+"%)"); return; }
    int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
    entry=NormalizeDouble(entry,digits); sl=NormalizeDouble(sl,digits); tp=NormalizeDouble(tp,digits);
    ENUM_ORDER_TYPE type=(side=="BUY" ? ORDER_TYPE_BUY : ORDER_TYPE_SELL);
@@ -246,21 +277,36 @@ void ProcessCommand(const string line)
    else { Ack(id,"FAILED","",trade.ResultRetcodeDescription()); Print("Order failed: ",trade.ResultRetcodeDescription()); }
 }
 
+string SpecOf(const string sym,const double cap)
+{
+   double vmin=SymbolInfoDouble(sym,SYMBOL_VOLUME_MIN), vstep=SymbolInfoDouble(sym,SYMBOL_VOLUME_STEP);
+   double tv=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_VALUE_LOSS), ts=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_SIZE);
+   if(tv<=0) tv=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_VALUE);
+   if(vmin<=0 || vstep<=0 || ts<=0 || tv<=0) return "";
+   MqlTick t; double spr=0; if(SymbolInfoTick(sym,t) && t.ask>=t.bid) spr=t.ask-t.bid;
+   // pu = kerugian dalam mata uang akun per 1.0 unit harga per 1 lot
+   return "{\"s\":\""+sym+"\",\"vmin\":"+DoubleToString(vmin,4)+",\"vstep\":"+DoubleToString(vstep,4)+",\"pu\":"+DoubleToString(tv/ts,8)+",\"spr\":"+DoubleToString(spr,8)+",\"cap\":"+DoubleToString(cap,2)+"}";
+}
+
+// Spesifikasi dilaporkan untuk: (1) simbol di input SpecSymbols, lalu (2) SEMUA simbol yang tampil di Market Watch (maks 40), tanpa duplikat.
 string BuildSpecs()
 {
-   string parts[]; int n=StringSplit(SpecSymbols,',',parts); string out="";
-   double cap=(AllowMinLotOverBudget ? MaxRiskPctWithMinLot : 0.0);
+   string out="", seen="|"; double cap=(AllowMinLotOverBudget ? MaxRiskPctWithMinLot : 0.0);
+   string parts[]; int n=StringSplit(SpecSymbols,',',parts);
    for(int i=0;i<n;i++)
    {
-      string sym=Trim(parts[i]); if(sym=="" || !SymbolSelect(sym,true)) continue;
-      double vmin=SymbolInfoDouble(sym,SYMBOL_VOLUME_MIN), vstep=SymbolInfoDouble(sym,SYMBOL_VOLUME_STEP);
-      double tv=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_VALUE_LOSS), ts=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_SIZE);
-      if(tv<=0) tv=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_VALUE);
-      if(vmin<=0 || vstep<=0 || ts<=0 || tv<=0) continue;
-      MqlTick t; double spr=0; if(SymbolInfoTick(sym,t) && t.ask>=t.bid) spr=t.ask-t.bid;
-      if(out!="") out+=",";
-      // pu = kerugian dalam mata uang akun per 1.0 unit harga per 1 lot
-      out+="{\"s\":\""+sym+"\",\"vmin\":"+DoubleToString(vmin,4)+",\"vstep\":"+DoubleToString(vstep,4)+",\"pu\":"+DoubleToString(tv/ts,8)+",\"spr\":"+DoubleToString(spr,8)+",\"cap\":"+DoubleToString(cap,2)+"}";
+      string sym=Trim(parts[i]); if(sym=="" || StringFind(seen,"|"+sym+"|")>=0) continue;
+      seen+=sym+"|"; if(!SymbolSelect(sym,true)) continue;
+      string j=SpecOf(sym,cap); if(j=="") continue;
+      if(out!="") out+=","; out+=j;
+   }
+   int tot=SymbolsTotal(true), cnt=0;
+   for(int k=0;k<tot && cnt<40;k++)
+   {
+      string sym=SymbolName(k,true); if(sym=="" || StringFind(seen,"|"+sym+"|")>=0) continue;
+      seen+=sym+"|";
+      string j=SpecOf(sym,cap); if(j=="") continue;
+      if(out!="") out+=","; out+=j; cnt++;
    }
    return "["+out+"]";
 }

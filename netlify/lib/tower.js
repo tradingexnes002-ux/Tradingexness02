@@ -1,14 +1,20 @@
 // Control Tower: pemantauan terjadwal, posisi PAPER (simulasi), riwayat winrate, email. Tidak ada order ke broker.
 const core = require('./core');
-const DEF = { enabled: false, symbols: [], htf: '1h', ltf: '15min', rr: 3, aiOpen: true, emailH: true, emailM: true, emailMn: true, emailPos: true, maxOpen: 6, paperPlan: true, paperCls: 'low', paperMode: 'h1', m15Min: 6, m15Go: false, paperRiskMode: 'pct', paperMaxSlCostPct: 50, paperMirror: false, modal: 2000000, riskPct: 1, auto: { enabled: false, dryRun: true, brain: true, judgeGate: true, judgeN: 30, costR: 0.1, riskPct: 0.25, maxDailyLossPct: 3, maxOpen: 1, cooldownMin: 30, kill: false, mode: 'near', cls: 'high', minSkor: 70 } };
+const DEF = { enabled: false, symbols: [], htf: '1h', ltf: '15min', rr: 3, aiOpen: true, emailH: true, emailM: true, emailMn: true, emailPos: true, maxOpen: 6, paperPlan: true, paperCls: 'low', paperMode: 'h1', paperLabId: '', m15Min: 6, m15Go: false, paperRiskMode: 'pct', paperMaxSlCostPct: 50, paperMirror: false, h4Gate: false, modal: 2000000, riskPct: 1, auto: { enabled: false, dryRun: true, brain: true, judgeGate: true, judgeN: 30, costR: 0.1, riskPct: 0.25, maxDailyLossPct: 3, maxOpen: 1, cooldownMin: 30, kill: false, mode: 'near', cls: 'high', minSkor: 70 } };
 const idr = n => (n < 0 ? '-' : '') + 'Rp' + String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-const fresh = () => ({ positions: [], pending: [], used: {}, locks: {}, go: {}, goWhy: {}, real: {}, realWhy: {}, retrig: {}, history: [], last: {}, log: [], counts: { SCN: 0, ANA: 0, BRN: 0, EXE: 0, RSK: 0 }, emails: 0, lastRun: null });
+const fresh = () => ({ positions: [], pending: [], used: {}, locks: {}, go: {}, goWhy: {}, real: {}, realWhy: {}, retrig: {}, history: [], last: {}, log: [], counts: { SCN: 0, ANA: 0, BRN: 0, EXE: 0, RSK: 0 }, emails: 0, lastRun: null, pwhy: {} });
 const ttlOf = iv => ({ '1h': 600000, '2h': 900000, '4h': 1800000, '1day': 3600000 })[iv] || 600000;
 const getCfg = async store => ({ ...DEF, ...((await store.get('config', { type: 'json' }).catch(() => null)) || {}) });
 // Paper mode "biaya SL": sama dengan real. Lot minimum dari spesifikasi EA; biaya SL = jarak SL x nilai per poin x lot min; boleh masuk bila <= plafon % saldo simulasi.
+// Penjelasan bila spesifikasi simbol tidak ada: sebut simbol yang dicari dan apa yang sebenarnya dilaporkan EA.
+const specMiss = (specs, symbol, rep) => {
+  const have = (specs || []).map(x => x.s);
+  const age = rep && rep.receivedAt ? Math.round((Date.now() - rep.receivedAt) / 60000) : null;
+  return `spesifikasi ${symbol} tidak ada di laporan EA (EA melaporkan: ${have.length ? have.join(', ') : 'tidak ada simbol'}${age != null && age >= 2 ? `; laporan terakhir ${age} menit lalu, cek EA masih berjalan` : ''}). Pasang EA v1.71 (melaporkan semua simbol Market Watch) atau tambahkan ${symbol} ke input SpecSymbols`;
+};
 const slCostOf = (specs, sym, dist, eq, plafPct) => {
   const symbol = core.exName(sym).replace(/[^A-Za-z0-9._#-]/g, '').slice(0, 24), sp = (specs || []).find(x => x.s === symbol);
-  if (!sp || !(sp.pu > 0) || !(sp.vmin > 0)) return { ok: false, msg: 'biaya SL tidak bisa dihitung: butuh spesifikasi simbol dari EA (EA harus online dan SpecSymbols berisi simbol ini)' };
+  if (!sp || !(sp.pu > 0) || !(sp.vmin > 0)) return { ok: false, msg: 'biaya SL tidak bisa dihitung: ' + specMiss(specs, symbol) };
   const plaf = Math.min(50, Math.max(1, +plafPct || 50)), cost = dist * sp.pu * sp.vmin, pct = cost / eq * 100, need = cost / (plaf / 100);
   return pct > plaf ? { ok: false, cost, pct, msg: `biaya SL ${idr(cost)} (${pct.toFixed(0)}% saldo simulasi) melebihi plafon ${plaf}%; kurang ${idr(need - eq)}` } : { ok: true, cost, pct };
 };
@@ -18,20 +24,48 @@ const effCfg = c => {
   const A = { ...AUTO, ...(c.auto || {}) };
   return { ...c, paperMode: A.mode === 'near' ? 'm15' : A.mode === 'plan' ? 'h1' : 'konfirm', paperCls: A.cls, paperMinSkor: A.minSkor, paperRiskMode: A.riskMode, paperMaxSlCostPct: A.maxSlCostPct, riskPct: A.riskPct, maxOpen: A.maxOpen };
 };
-// Risiko per trade paper. Non-mirror + % : lama (risiko = % saldo). Mode biaya SL atau mirror: aturan lot/biaya/spread yang sama dengan EA.
-const PAPER_MAX_SPREAD_PCT = 15;
+// Risiko per trade paper. Non-mirror + % : lama (risiko = % saldo). Mode biaya SL atau mirror: aturan lot/biaya yang sama dengan EA.
+// Simulasi MANDIRI: tanpa spesifikasi dari EA (MT5 mati, ekuitas 0, atau simbol belum dilaporkan) paper tetap jalan dengan risiko % saldo simulasi.
+// Filter spread dihapus (sama dengan EA: MaxSpreadPctOfSL dihapus) supaya BNB dkk. bisa masuk.
 const paperRisk = (cfg, specs, sym, dist, eq) => {
+  const byPct = () => ({ ok: true, cost: Math.round(eq * cfg.riskPct / 100), soft: true });
   if (cfg.paperRiskMode !== 'sl' && !cfg.paperMirror) return { ok: true, cost: Math.round(eq * cfg.riskPct / 100) };
   const symbol = core.exName(sym).replace(/[^A-Za-z0-9._#-]/g, '').slice(0, 24), sp = (specs || []).find(x => x.s === symbol);
-  if (sp && sp.spr > 0 && dist > 0 && sp.spr / dist * 100 > PAPER_MAX_SPREAD_PCT) return { ok: false, msg: `spread ${(sp.spr / dist * 100).toFixed(0)}% dari SL melebihi batas ${PAPER_MAX_SPREAD_PCT}% (ditolak juga oleh EA real)` };
+  if (!sp || !(sp.pu > 0) || !(sp.vmin > 0)) return byPct();
   if (cfg.paperRiskMode === 'sl') return slCostOf(specs, sym, dist, eq, cfg.paperMaxSlCostPct);
-  if (!sp || !(sp.pu > 0) || !(sp.vmin > 0)) return { ok: false, msg: 'butuh spesifikasi simbol dari EA (EA harus online dan SpecSymbols berisi simbol ini)' };
   const perLot = dist * sp.pu, budget = eq * cfg.riskPct / 100, step = sp.vstep > 0 ? sp.vstep : sp.vmin, lot = Math.floor(budget / perLot / step + 1e-9) * step;
   if (lot >= sp.vmin) return { ok: true, cost: Math.round(lot * perLot), pct: lot * perLot / eq * 100 };
   const minCost = sp.vmin * perLot, minPct = minCost / eq * 100;
   if (sp.cap > 0 && minPct <= sp.cap) return { ok: true, cost: Math.round(minCost), pct: minPct };
   return { ok: false, cost: minCost, pct: minPct, msg: `lot minimum ${sp.vmin} berisiko ${minPct.toFixed(1)}% saldo simulasi (anggaran ${cfg.riskPct}%); butuh saldo sekitar ${idr(minCost / ((sp.cap > 0 ? sp.cap : cfg.riskPct) / 100))}` };
 };
+// Diagnosa simulasi per simbol: satu kalimat "kenapa belum masuk", dipakai dashboard supaya simulasi tidak terlihat diam.
+function paperWhy(cfg, st, g, sym, pMode, pEl, pSiap, planKey) {
+  const mk = (code, msg) => ({ code, msg, t: Date.now() });
+  if (cfg.paperPlan === false) return mk('off', 'paper plan dimatikan');
+  const pos = st.positions.find(x => x.s === sym), pend = (st.pending || []).find(x => x.s === sym);
+  if (pos) return mk('pos', `posisi paper ${pos.dir} [${pos.kind || 'H1'}] terbuka @${pos.entry}`);
+  if (pend) return mk('pend', `LIMIT ${pend.dir} @${pend.entry} menunggu harga menyentuh entry`);
+  if (st.balance <= 0) return mk('bal', 'saldo simulasi habis (reset atau naikkan modal)');
+  if (st.positions.length + (st.pending || []).length >= cfg.maxOpen) return mk('slot', `slot simulasi penuh (maks ${cfg.maxOpen})`);
+  const cls = cfg.paperCls || 'low', mn = +cfg.m15Min || 6, need = (CLS[cls] || CLS.low).h;
+  if (pMode === 'h1') {
+    if (['TERLEWAT', 'BATAL', 'PASAR SEPI'].includes(g.status)) return mk('plan', `plan H1 ${g.status}; menunggu plan baru`);
+    if (!classPass(g, { cls, minSkor: cfg.paperMinSkor || 70 }, true)) return mk('h1', `H1 ${g.h.ok}/8, kelas "${cls}" butuh ${need}/8`);
+    if (g.sl == null || g.tp1 == null || g.entry == null) return mk('plan', 'plan H1 belum lengkap');
+    if ((g.rr || 0) < cfg.rr) return mk('rr', `R:R 1:${g.rr} di bawah minimum 1:${cfg.rr}`);
+    if (!(g.dir === 'BUY' ? g.entry <= g.lastPx : g.entry >= g.lastPx)) return mk('price', 'harga belum di sisi pasif entry; LIMIT dipasang saat harga di sisi yang benar');
+    if ((st.used || {})[sym + '|H1'] === [g.dir, g.entry, g.sl, g.tp1].join('|')) return mk('used', 'plan H1 ini sudah dipakai; menunggu plan baru');
+    return mk('ready', 'syarat terpenuhi; LIMIT dipasang di putaran berikut');
+  }
+  if (!h4Ok(g, cfg)) return mk('h4', 'arah plan berlawanan dengan tren H4 (gerbang H4 aktif)');
+  if (!hPass(g, { cls, minSkor: cfg.paperMinSkor || 70 })) return mk('h1', `H1 ${g.h.ok}/8, kelas "${cls}" butuh ${need}/8`);
+  if (g.m.ok < mn) return mk('m15', `M15 ${g.m.ok}/7, butuh ${mn}/7`);
+  if (g.m.entry == null) return mk('m15', `M15 ${g.m.ok}/7 tapi entry presisi belum terbentuk`);
+  if ((g.m.rr || 0) < (g.minRR != null ? g.minRR : cfg.rr)) return mk('rr', `R:R M15 1:${g.m.rr} di bawah minimum`);
+  if (pEl && !pSiap) return mk('wait', cfg.m15Go ? 'sudah masuk sekali di plan H1 ini (mode M15 siap hanya sekali per plan); menunggu plan baru' : 'syarat sudah terpenuhi sejak putaran lalu; pemicu hanya saat syarat BARU terpenuhi');
+  return mk('ready', 'syarat M15 terpenuhi; cek log (Brain/ risiko) bila belum masuk');
+}
 const getState = async (store, cfg = DEF) => {
   const s = { ...fresh(), ...((await store.get('state', { type: 'json' }).catch(() => null)) || {}) };
   if (typeof s.balance !== 'number') {
@@ -59,8 +93,9 @@ function classPass(g, a, h1Only) {
 }
 const hPass = (g, a) => (a.cls || 'high') === 'score' ? (g.skor || 0) >= (+a.minSkor || 70) : g.h.ok >= (CLS[a.cls || 'high'] || CLS.high).h;
 // Entry M15 hanya saat syarat M15 terpenuhi minimal cfg.m15Min dari 7 (default 6) dan entry presisi aktif; harga entry dikunci saat itu.
-const nearReady = (g, a, cfg) => hPass(g, a) && g.m.ok >= (+cfg.m15Min || 6) && g.m.entry != null && (g.m.rr || 0) >= (g.minRR != null ? g.minRR : cfg.rr);
-const planReady = (g, a, cfg) => ['MENUNGGU', 'DEKAT ENTRY', 'BELUM LAYAK'].includes(g.status) && g.entry != null && g.sl != null && g.tp1 != null && (g.rr || 0) >= cfg.rr && classPass(g, a, true);
+const h4Ok = (g, cfg) => !cfg.h4Gate || !g.mtf || !g.mtf.h4 || g.mtf.h4.state === g.dir; // gerbang opsional: arah plan wajib searah tren H4 (God 62 H4)
+const nearReady = (g, a, cfg) => h4Ok(g, cfg) && hPass(g, a) && g.m.ok >= (+cfg.m15Min || 6) && g.m.entry != null && (g.m.rr || 0) >= (g.minRR != null ? g.minRR : cfg.rr);
+const planReady = (g, a, cfg) => h4Ok(g, cfg) && ['MENUNGGU', 'DEKAT ENTRY', 'BELUM LAYAK'].includes(g.status) && g.entry != null && g.sl != null && g.tp1 != null && (g.rr || 0) >= cfg.rr && classPass(g, a, true);
 // Dashboard hanya punya tab Forex dan Saham, jadi aset kripto sering tersimpan sebagai 'forex' dan dianggap tutup saat akhir pekan. Kenali kripto dari nama simbolnya.
 const CRYPTO_RE = /^(BTC|ETH|BNB|SOL|XRP|ADA|DOGE|LTC|AVAX|TRX|BCH|XLM)(USD|USDT|EUR|JPY|IDR)?$/;
 function assetOf(sym, a) { return CRYPTO_RE.test(String(sym).toUpperCase().replace(/[^A-Z]/g, '')) ? 'crypto' : a; }
@@ -88,7 +123,8 @@ async function mailSend(subject, rows) {
   let okN = 0; const errs = [];
   for (const addr of to) {
     try {
-      const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + k, 'content-type': 'application/json' }, body: JSON.stringify({ from, to: [addr], subject, html }) });
+      const rq = () => fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + k, 'content-type': 'application/json' }, body: JSON.stringify({ from, to: [addr], subject, html }) });
+      let r = await rq(); if (r.status === 429) { await new Promise(z => setTimeout(z, 1300)); r = await rq(); } // batas Resend 10 permintaan/detik: coba sekali lagi
       if (r.ok) okN++;
       else { let m = ''; try { const j = await r.json(); m = j.message || j.error || JSON.stringify(j); } catch (e) { m = await r.text().catch(() => ''); } errs.push(`${addr}: HTTP ${r.status} ${String(m).slice(0, 160)}`); }
     } catch (e) { errs.push(`${addr}: ${e.message}`); }
@@ -169,7 +205,7 @@ function judge(st, a = {}) {
   ];
   return { n, N, cost, avg: +avg.toFixed(3), pf: +pf.toFixed(2), dd: +dd.toFixed(2), winrate: dn ? Math.round(wins / dn * 100) : null, props, open: props.every(p => p.pass) };
 }
-const AUTO = { riskMode: 'pct', maxSlCostPct: 50, enabled: false, dryRun: true, brain: true, riskPct: 0.25, maxDailyLossPct: 3, maxOpen: 1, cooldownMin: 30, kill: false, mode: 'near', cls: 'high', minSkor: 70, revise: true, brainFailOpen: true };
+const AUTO = { method: 'plan', riskMode: 'pct', maxSlCostPct: 50, enabled: false, dryRun: true, brain: true, riskPct: 0.25, maxDailyLossPct: 3, maxOpen: 1, cooldownMin: 30, kill: false, mode: 'near', cls: 'high', minSkor: 70, revise: true, brainFailOpen: true };
 // Antrean order otomatis ke MT5. Berlapis: gerbang server (env), saklar dashboard, kill switch, batas rugi harian, batas posisi aktif, jeda per simbol, dry-run.
 // Brain untuk eksekusi otomatis: hanya boleh MENAHAN order yang sudah lolos aturan, tidak pernah membuka order sendiri. Gagal = ditahan.
 async function brainAuto(sym, g, cmd, lossPct, real) {
@@ -184,6 +220,7 @@ async function brainAuto(sym, g, cmd, lossPct, real) {
 async function autoQueue(mt5, cfg, g, sym, price, st) {
   const a = { ...AUTO, ...(cfg.auto || {}) };
   if (!a.enabled) return { silent: true };
+  if (a.method === 'lab') return { silent: true }; // metode = varian Lab: order dikelola modul Lab (livelab), bukan plan lama
   const exo = st && st.real && st.real[sym];
   if (exo && !exo.dry) return { msg: `dilewati: order real ${sym} masih aktif/diproses (${exo.status}); Analyst akan merevisi bila plan berubah` };
   if (process.env.AUTO_TRADE_ENABLED !== 'true' || process.env.MT5_ORDERS_ENABLED !== 'true') return { msg: 'dilewati: gerbang server tertutup (AUTO_TRADE_ENABLED dan MT5_ORDERS_ENABLED harus true)' };
@@ -216,7 +253,7 @@ async function autoQueue(mt5, cfg, g, sym, price, st) {
   const mny = n => String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' ' + (acc.currency || '');
   if (a.riskMode === 'sl') {
     const sp = (acc.specs || []).find(x => x.s === symbol), dist = Math.abs(entry - sl), eq = +acc.equity || 0, plaf = Math.min(50, Math.max(1, +a.maxSlCostPct || 50));
-    if (!sp || !(sp.pu > 0) || !(sp.vmin > 0) || eq <= 0) return { msg: 'dilewati: mode biaya-SL butuh spesifikasi simbol dari EA (cek SpecSymbols di EA)' };
+    if (!sp || !(sp.pu > 0) || !(sp.vmin > 0) || eq <= 0) return { msg: 'dilewati: mode biaya-SL: ' + (eq <= 0 ? 'ekuitas akun belum terbaca dari EA' : specMiss(acc.specs, symbol, acc)) };
     const cost = dist * sp.pu * sp.vmin, pct = cost / eq * 100, need = cost / (plaf / 100);
     if (pct > plaf) return { msg: `dilewati: biaya SL ${mny(cost)} (${pct.toFixed(0)}% ekuitas) melebihi plafon ${plaf}%; kurang ${mny(need - eq)}, butuh ekuitas ${mny(need)}` };
     slInfo = { cost, pct: +pct.toFixed(1) }; riskSend = Math.max(0.05, slInfo.pct);
@@ -357,26 +394,40 @@ async function cancelReal(store, mt5, sym, why = 'dibatalkan manual') {
   return out;
 }
 // Satu proses Control Tower pada satu waktu: dua proses yang tumpang tindih (jadwal + tombol manual) bisa saling menimpa state dan mengirim order yang sama dua kali.
-async function runOnce(store, manual, mt5) {
+async function runOnce(store, manual, mt5, labStore) {
   const lk = await store.get('run_lock', { type: 'json' }).catch(() => null);
   if (lk && Date.now() - lk.t < 100000) return { skipped: true };
   await store.setJSON('run_lock', { t: Date.now() }).catch(() => null);
-  try { return await runOnceInner(store, manual, mt5); } finally { await store.setJSON('run_lock', { t: 0 }).catch(() => null); }
+  try { return await runOnceInner(store, manual, mt5, labStore); } finally { await store.setJSON('run_lock', { t: 0 }).catch(() => null); }
 }
 const EXIT_G62 = () => process.env.EXIT_G62 !== 'false'; // posisi ditutup saat sinyal God 62 berlawanan (stop-and-reverse)
-async function runOnceInner(store, manual, mt5) {
+async function runOnceInner(store, manual, mt5, labStore) {
   core.setStore(store);
   const cfg = effCfg(await getCfg(store)), st = await getState(store, cfg);
   if (!cfg.enabled && !manual) return { skipped: 'nonaktif' };
+  // Mode paper 'lab': ikuti persis varian M15 Lab yang sedang dipilih Live (bukan plan H1/M15 Tower sendiri). require lazy di sini (bukan di atas file)
+  // supaya tidak bentrok dengan lab.js yang sudah require tower.js (lab.js makai tower.htfData untuk data H1).
+  let labMirror = null;
+  if ((cfg.m15Go ? 'm15' : (cfg.paperMode || 'h1')) === 'lab' && labStore) { // labStore = penyimpanan M15 Lab (BUKAN store Control Tower)
+    try {
+      const lab = require('./lab.js'), labCfg = await lab.getCfg(labStore);
+      const liveId = (cfg.paperLabId && lab.PROFILES[cfg.paperLabId]) ? cfg.paperLabId : (labCfg.live && labCfg.live.id); // paperLabId: varian khusus untuk simulasi paper, boleh beda dari yang dipilih Live untuk real
+      if (liveId && lab.PROFILES[liveId]) {
+        const labSt = await lab.getState(labStore); labMirror = { liveId, name: lab.PROFILES[liveId].name, open: labSt.open[liveId] || [], trades: labSt.trades[liveId] || [] };
+        st.labMirrorSummary = { name: labMirror.name, trades: labMirror.trades.slice(0, 200).map(t => ({ R: t.R, d: t.bar })) }; // dipakai dashboard untuk tampilan ala-Gunthy pada simulasi paper
+      }
+    } catch (e) { /* labMirror tetap null -> ditampilkan sebagai belum bisa membaca Lab */ }
+  }
   const runSymbols = (Array.isArray(cfg.symbols) ? cfg.symbols : []).filter((it, i, a) => it && it.s && a.findIndex(x => x && String(x.s).toUpperCase().replace(/[^A-Z0-9]/g, '') === String(it.s).toUpperCase().replace(/[^A-Z0-9]/g, '')) === i).slice(0, 6);
   for (const it of runSymbols) {
     const sym = it.s, prev = st.last[sym] || {};
     const asset = assetOf(sym, it.a);
-    if (!marketOpen(asset)) { if (!prev.closed) ev(st, 'SCN', sym, 'pasar tutup, dilewati'); st.last[sym] = { ...prev, closed: true }; continue; }
+    if (!marketOpen(asset)) { if (!prev.closed) ev(st, 'SCN', sym, 'pasar tutup, dilewati'); st.last[sym] = { ...prev, closed: true }; (st.pwhy = st.pwhy || {})[sym] = { code: 'closed', msg: 'pasar tutup', t: Date.now() }; continue; }
     try {
       const src = await core.pickSource(sym, [cfg.ltf, cfg.htf]), v = (await core.candles(sym, cfg.ltf, 100, 50000, src)).slice(0, -1), vh = await htfData(store, sym, cfg.htf, src);
       if (prev.src && prev.src !== src) ev(st, 'SCN', sym, 'sumber data beralih ke ' + (src === 'exness' ? 'Exness' : 'Twelve Data'));
       const g = core.god(vh, v, cfg.rr, { h: cfg.htf, l: cfg.ltf, m15Min: cfg.m15Min }), price = v[v.length - 1].c, lastT = v[v.length - 1].t;
+      if (cfg.htf === '1h') { try { g.mtf = core.mtfSummary(vh, v); } catch (e) { /* tanpa 3 acuan */ } }
       const pNeed = cfg.paperRiskMode === 'sl' || !!cfg.paperMirror, pSpecs = pNeed && mt5 ? ((await mt5.get('account_report', { type: 'json' }).catch(() => null)) || {}).specs : null;
       // PLAN H1 (paper): pending LIMIT mengikuti plan dashboard. Terisi saat harga menyentuh entry, lalu dipantau SL/TP seperti posisi biasa.
       st.pending = st.pending || [];
@@ -441,7 +492,7 @@ async function runOnceInner(store, manual, mt5) {
         ev(st, 'ANA', sym, `entry ${g.ltf} DIKUNCI: ${g.dir} @${lk.entry} SL ${lk.sl} TP ${lk.tp} (R:R 1:${lk.rr}, ${g.ltf} ${g.m.ok}/7); dibiarkan terbuka sampai ada plan baru`);
       }
       const goOnce = (k, m) => { if (st.goWhy[k] !== m) { st.goWhy[k] = m; return true; } return false; };
-      ev(st, 'SCN', sym, `${g.htf} ${g.h.ok}/8 · ${g.ltf} ${g.m.ok}/7 · ${g.status}${lk ? ' · entry terkunci' : ''}`);
+      ev(st, 'SCN', sym, `${g.htf} ${g.h.ok}/8 · ${g.ltf} ${g.m.ok}/7 · ${g.status}${g.mtf ? ` · H4 ${g.mtf.h4.state === 'BUY' ? '▲' : '▼'} H1 ${g.mtf.ready ? '✓' : '○'} M15 ${g.mtf.entry ? '✓' : '○'}` : ''}${lk ? ' · entry terkunci' : ''}`);
       const pModeEff = cfg.m15Go ? 'm15' : (cfg.paperMode || 'h1');
       if (cfg.paperPlan !== false) {
         const BAD = ['TERLEWAT', 'BATAL', 'PASAR SEPI'], hOkGate = classPass(g, { cls: cfg.paperCls || 'low' }, true) && !BAD.includes(g.status) && g.sl != null && g.tp1 != null;
@@ -504,11 +555,20 @@ async function runOnceInner(store, manual, mt5) {
           }
         }
       }
+      g.lastPx = price; st.pwhy = st.pwhy || {};
+      if (pModeEff === 'lab') {
+        if (!labMirror) st.pwhy[sym] = { code: 'err', msg: 'mode paper "ikuti varian Lab" aktif, tapi belum ada varian yang dipilih Live di Uji Trading (M15 Lab)', t: Date.now() };
+        else {
+          const pos = labMirror.open.find(o => o.s === sym);
+          if (pos) st.pwhy[sym] = { code: 'pos', msg: `mengikuti varian Lab "${labMirror.name}": posisi ${pos.dir} terbuka @${pos.entry}, SL ${pos.sl}${pos.tp != null ? ', TP ' + pos.tp : ''}`, t: Date.now() };
+          else { const last = labMirror.trades.find(t => t.s === sym); st.pwhy[sym] = { code: 'ready', msg: `mengikuti varian Lab "${labMirror.name}": belum ada posisi terbuka saat ini${last ? ' (trade terakhir ' + sym + ' ' + last.dir + ' ' + (last.R > 0 ? '+' : '') + last.R + 'R)' : ''}`, t: Date.now() }; }
+        }
+      } else st.pwhy[sym] = paperWhy(cfg, st, g, sym, pMode, pEl, pSiap, planKey);
       st.last[sym] = { status: g.status, hOk: g.h.ok, mOk: g.m.ok, price, t: lastT, closed: false, src, elig: eligible, pElig: pEl };
-    } catch (e) { ev(st, 'SCN', sym, 'gagal: ' + String(e.message).slice(0, 80)); }
+    } catch (e) { ev(st, 'SCN', sym, 'gagal: ' + String(e.message).slice(0, 80)); (st.pwhy = st.pwhy || {})[sym] = { code: 'err', msg: 'gagal membaca data: ' + String(e.message).slice(0, 80), t: Date.now() }; }
   }
   st.lastRun = Date.now();
   await store.setJSON('state', st);
   return { ok: true };
 }
-module.exports = { effCfg, paperRisk, cancelReal, realAnalyst, judge, brainAuto, autoQueue, classPass, nearReady, planReady, runOnce, getCfg, getState, applyModal, fresh, testMail, DEF };
+module.exports = { marketOpen, assetOf, htfData, effCfg, paperRisk, cancelReal, realAnalyst, judge, brainAuto, autoQueue, classPass, nearReady, planReady, runOnce, getCfg, getState, applyModal, fresh, testMail, DEF };

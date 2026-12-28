@@ -245,3 +245,214 @@ Sumber script tidak bisa dibuka; dasarnya INPUT dari screenshot (ALMA 2/5/0.85, 
 - SL tetap pelindung di balik zona (rumus lama, pelebaran 2x). EA mewajibkan TP, jadi TP dipasang jauh = `G62_TP_FAR_R` x jarak SL (default 10) sebagai pengaman. Level TP zona asli ada di `tpRef` dan tetap dipakai untuk R:R, jadi angka R:R di dashboard adalah ke zona, bukan ke TP jauh.
 - EA v1.70 (WAJIB dipasang ulang dan di-compile): perintah CLOSE menutup posisi bermagic number EA untuk simbol itu. Dengan `DryRun=true` hanya validasi. Kode EA belum dikompilasi/diuji di MT5 oleh penyusun paket ini.
 - `node tools/backtest.js data.csv` mengikuti aturan keluar ini; `--exit=tp` untuk membandingkan dengan TP zona.
+
+## Pembaruan v14m: spesifikasi simbol dari EA
+
+- EA v1.71 melaporkan spesifikasi lot untuk simbol di `SpecSymbols` DAN semua simbol yang tampil di Market Watch (maks 40). Simbol baru yang dipantau (mis. GBPUSDm, USDJPYm) tidak perlu lagi didaftarkan manual.
+- Server menampung hingga 40 spesifikasi (sebelumnya 12).
+- Pesan "dilewati" sekarang menyebut simbol yang dicari, simbol apa saja yang benar-benar dilaporkan EA, dan umur laporan terakhir.
+
+## Pembaruan v14n: M15 Lab (bandingkan plan H1 vs M15, terpisah dari real)
+
+- File baru: `netlify/lib/lab.js`, `netlify/functions/lab.mjs`; panel "🧪 M15 Lab" di dashboard (di bawah Control Tower). Perubahan kecil lain: `monitor.mjs` dan `tower.mjs` memanggil lab setelah Control Tower (dibungkus try/catch), dan `tower.js` hanya menambah ekspor helper. Logika H1, Control Tower, paper trading lama, dan eksekusi MT5 TIDAK diubah.
+- Lab memakai penyimpanan sendiri (Netlify Blobs store `lab`). Tidak ada order, tidak memakai kill switch/Judge/Brain, tidak menulis ke state Control Tower. Reset lab hanya menghapus data lab.
+- Satu pemindaian `god()` per simbol dipakai bersama semua profil, jadi tidak menambah kuota data. Berjalan di jadwal yang sama (menit 2, 17, 32, 47) dan hanya memproses candle M15 baru.
+- Empat plan M15 berjalan paralel (bisa dimatikan/diubah dari dashboard): ASIS (aturan sekarang, pembanding), TP2 (entry sama, keluar TP 2R + BE di +1R), ZONA (LIMIT di tepi zona H1, wajib candle penolakan, sesi aktif), SELEKTIF (M15 7/7, H1 7/8, ada ruang ke target H1, sesi, jeda setelah rugi).
+- Tabel perbandingan: jumlah trade, winrate + batas bawah interval 95%, ekspektasi (R/trade), profit factor, max drawdown, WR 20 terakhir, dan status. Baris H1 dan M15 Control Tower hanya DIBACA sebagai pembanding (R dikurangi biaya spread yang sama).
+- Semua angka dalam R setelah biaya spread (dari spesifikasi EA bila ada, selain itu biaya tetap). Jam sesi mengikuti stempel waktu candle sumber data, cek apakah itu waktu broker atau UTC.
+- Batas simulasi: tidak ada slippage dan swap; bila SL dan TP tersentuh di candle yang sama dihitung SL; BE aktif mulai candle berikutnya. Di bawah 30 trade per plan belum bisa disimpulkan.
+
+## Pembaruan v14q: perbaikan sumber data M15 Lab
+- Bug: lab tidak mengarahkan `core` ke penyimpanan data EA, sehingga `pickSource` selalu memilih Twelve Data (terutama pada tombol "Jalankan lab sekarang", yang berjalan di fungsi terpisah). Diperbaiki dengan `core.setStore(tstore)` di `runLab`.
+- Opsi baru "hanya data Exness" (default aktif): simbol yang data Exness-nya belum segar DILEWATI dengan alasan di panel, tidak jatuh ke Twelve Data. Mencegah campuran dua feed harga dan pemakaian kuota Twelve Data oleh lab.
+- Setelah deploy, tekan "Reset lab" sekali: pembatalan plan yang terjadi saat lab memakai feed Twelve Data tidak mewakili data Exness.
+
+## Pembaruan v14r: 10 plan M15 tambahan di M15 Lab (hanya simulasi)
+- Total 14 plan di lab. Baru: RETEST (break level swing M15 lalu retest), RETEST-H1 (level swing H1), PINBAR-SR (penolakan di support/resistance), VOL-IKUT (ikut candle volume besar), VOL-RETEST (LIMIT di 50% candle impuls), VOL-ZONA (volume besar di zona H1), EMA-PULLBACK dan BREAKOUT20 (arah dari EMA H1, tanpa God 62), ASIS-TP1.5, ASIS-TRAIL (SL mengekor).
+- Status "layak dilanjutkan" kini wajib: >=30 trade, PF >= 1.2, batas bawah WR >= 35%, >= 3 simbol, dan ekspektasi positif di kedua paruh periode (mengurangi risiko memilih plan yang kebetulan bagus).
+- Volume: EA ExnessBridge v1.11 mengirim tick volume sebagai elemen ke-6 tiap bar (server tetap menerima format lama 5 elemen). Selama EA lama, plan VOL-* memakai range candle sebagai pengganti volume (ditandai "pengganti (range)" di panel). Pasang ulang EA untuk volume asli.
+- File baru: `netlify/lib/labsig.js`. Logika H1, Control Tower, dan akun real tidak diubah.
+
+## Pembaruan v14s: Uji Trading God62 Baru (stop-and-reverse, simulasi)
+- Meniru trade strategy TradingView "God 62 PERSONAL" (ALMA 2, Sigma 5, Offset 0.85, 15 menit x 8, BOTH): selalu ada posisi; masuk di harga saat God 62 berbalik, keluar saat berbalik lagi. Tiga varian di M15 Lab: GOD62-BARU (tanpa SL, persis TradingView), GOD62-BARU+SL (SL keras 3 ATR), GOD62-BARU+TREN-H1 (hanya flip searah EMA20/50 H1).
+- 1R virtual = riskAtr x ATR(14) M15 (default 3), hanya agar bisa dibandingkan dengan plan lain. Dilaporkan juga % per trade (bruto), rata-rata menang/rugi, total %, hasil per simbol, posisi berjalan, dan daftar trade terakhir untuk dicocokkan dengan TradingView.
+- Masuk hanya pada pembalikan yang terlihat lab (tidak menebak posisi sebelum lab jalan). Flip yang terlewat karena data terputus >45 menit tidak dikejar.
+- Rumus God 62 di kode masih dugaan dari input indikator; cocokkan arah dan jam flip dengan Daftar trade TradingView.
+
+## Pembaruan v14t: 10 varian God62 Baru + proyeksi modal
+
+Tiga varian lama (GOD62-BARU, +SL, +TREN-H1) TIDAK diubah; perilakunya diuji identik dengan sebelumnya. Sepuluh varian baru, semuanya dengan SL keras (EA MT5 mewajibkan SL), 1R virtual = riskAtr x ATR(14) M15. Tiap varian menguji satu gagasan:
+
+| Varian | Gagasan |
+|---|---|
+| GOD62-BARU+SL2 | SL lebih rapat, 2 ATR |
+| GOD62-BARU+BE | geser SL ke impas setelah +1R |
+| GOD62-BARU+TRAIL | SL mengekor 1.5 ATR setelah +1R |
+| GOD62-BARU+TP3R | TP 3R atau berbalik, mana lebih dulu |
+| GOD62-BARU+TP1.5R | SL 2 ATR, TP 1.5R atau berbalik |
+| GOD62-BARU+KONFIRMASI | masuk bila arah bertahan 2 candle setelah flip |
+| GOD62-BARU+TREN-KUAT | lewati flip saat pasar sideways (efisiensi Kaufman 20 candle < 0.30) |
+| GOD62-BARU+SESI | hanya masuk jam data 07-20 |
+| GOD62-BARU+VOLUME | hanya flip dengan volume >= 1.3x rata-rata |
+| GOD62-BARU+KOMBO | konfirmasi 1 + non-sideways + sesi + SL 2.5 ATR + impas |
+
+- Panel baru **Proyeksi jika memakai modal Anda**: isi modal dan risiko % per trade; dashboard menampilkan profit (Rp), return, max drawdown, dan kurva modal tiap varian, diurutkan dari hasil terbaik. Dihitung dari R bersih (setelah biaya spread) dengan risiko tetap, digabung.
+- Tabel kelayakan: biaya SL (3 ATR, lot minimum) per simbol dibanding risiko per trade, supaya jelas simbol mana yang tidak muat di modal Anda.
+- Lab menyimpan ATR terakhir per simbol dan menampilkan spesifikasi lot dari EA.
+- Semua tetap simulasi (tidak ada order real). Penting: menguji banyak varian pada sinyal yang sama menaikkan risiko tampak bagus karena kebetulan; gunakan syarat >= 30 trade, >= 3 simbol, positif di kedua paruh periode.
+
+## Pembaruan v14u: 30 varian turunan, history per varian, uji mundur CSV
+
+Dari hasil uji maju (TRAIL +7.5% dan TP1.5R +5.2% pada 27 trade; sisanya negatif), varian yang tidak lolos (+SL2, +BE, +TP3R, +KONFIRMASI, +TREN-KUAT, +SESI, +VOLUME, +KOMBO) dihapus dan diganti **30 varian turunan** dari dua acuan itu. Acuan (GOD62-BARU+TRAIL, GOD62-BARU+TP1.5R) dan tiga pembanding awal (GOD62-BARU, +SL, +TREN-H1) tidak diubah.
+
+- **Keluarga TRAIL (15)**: jarak trailing 1.0 sampai 2.0 ATR, titik mulai 0.5 sampai 1.5R, SL 2 sampai 4 ATR, plus satu penambah per varian (impas +0.7R, filter tren H1, filter pasar sideways, TP 4R).
+- **Keluarga TP1.5R (15)**: TP 1.0 sampai 2.5R, SL 1.5 sampai 3 ATR, plus satu penambah per varian (impas +0.8R, filter H1, filter sideways, trailing).
+- **History per varian**: klik 📜 di panel Proyeksi untuk melihat trade tiap varian (masuk, keluar, simbol, arah, entry, exit, %, R bersih, MFE, hasil), posisi terbuka, dan tombol unduh CSV. Trade mencatat MFE/MAE (keuntungan/kerugian terbesar yang sempat tercapai, dalam R).
+- **P(edge)**: peluang rata-rata R per trade benar-benar di atas nol (bootstrap 400 kali, deterministik). Hijau >= 90%, kuning 70-89%, merah di bawahnya.
+- **Uji maju bersih**: hanya trade setelah versi ini terpasang. Varian turunan dipilih setelah melihat data lama, jadi hasil lama tidak bisa dipakai sebagai bukti.
+- **Lab berjalan tiap 5 menit** (fungsi `labmon`), bukan hanya menit 02/17/32/47, supaya flip, TP, dan trailing terdeteksi lebih cepat setelah candle tutup.
+- **Uji mundur cepat**: `node tools/flip_lab.js BTCUSDm.csv ETHUSDm.csv XAUUSDm.csv` menjalankan SEMUA varian pada data historis MT5 (mesin yang sama dengan lab). Data dibagi BELAJAR dan UJI menurut waktu; varian yang bagus di BELAJAR tetapi jelek di UJI adalah kebetulan. Semua trade disimpan ke CSV. Pakai minimal ~3 bulan data M15 per simbol.
+
+## Pembaruan v14v: eksekusi real mengikuti varian M15 Lab
+
+Kotak **⚡ Eksekusi real mengikuti varian lab** (hanya pemilik) di panel Proyeksi. Lab tetap pengambil keputusan; sistem menerjemahkannya jadi perintah EA setelah tiap candle M15 tertutup:
+
+- **OPEN**: order market saat varian membuka posisi (SL awal = riskAtr x ATR; TP varian, atau TP jauh 10R untuk varian trailing karena EA mewajibkan TP).
+- **MODIFY** (baru, EA v1.72): geser SL real saat varian memindah SL ke impas atau trailing. Hanya boleh mengetatkan SL; tetap diizinkan walau kill switch aktif.
+- **CLOSE**: tutup posisi real saat varian keluar (God 62 berbalik, dll.).
+- Klik **▶ Real** pada varian di tabel proyeksi untuk memilihnya; atur **modal alokasi** (0 = seluruh ekuitas) dan **% risiko per trade** (atau mode lot minimum dengan plafon biaya SL), lalu Terapkan. Mengganti varian ditolak selama masih ada posisi real terbuka.
+- Pengaman: dry-run menyala secara bawaan (hanya mencatat); gerbang server (AUTO_TRADE_ENABLED, MT5_ORDERS_ENABLED, MT5_ALLOW_LIVE); kill switch; batas rugi harian; maks posisi aktif; spread maks 15% dari SL; satu posisi real per simbol; perlindungan kirim ganda; syarat data untuk LIVE (>= 30 trade, rata-rata R > 0, P(edge) >= 90%) kecuali pemilik mencentang "Lewati syarat data".
+- Antrean perintah (`netlify/lib/liveq.js`): perintah dikirim satu per satu ke EA, urut per simbol; OPEN menunggu sampai simbol itu tidak punya posisi; perintah kedaluwarsa dibuang dan dicatat.
+- EA v1.72 wajib dipasang. Atur input EA `MaxTotalActive` >= maks posisi aktif, dan `DryRun=false` untuk live. TP di bawah `MinRiskReward` (1.2R) ditolak EA.
+- Perbedaan dengan simulasi: harga masuk real terjadi 1 sampai 5 menit setelah candle tutup (lab berjalan tiap 5 menit) dengan spread dan slippage nyata, sedangkan lab mengisi di harga tutup candle.
+
+## Pembaruan v14w: uji mundur multi-timeframe (BELAJAR/UJI)
+
+`tools/flip_lab.js` kini menguji semua varian God62 Baru pada beberapa timeframe sekaligus, dan membagi hasil menurut waktu:
+
+    node tools/flip_lab.js BTCUSDm.csv ETHUSDm.csv XAUUSDm.csv --tf=15,60,240 [--plans] [--split=0.6] [--spreadpct=0.01]
+
+- `--tf` = timeframe grafik (menit, kelipatan 15), dibentuk dari data M15. TF 15 identik dengan lab live. God 62 memakai TF alternatif = `--mult` x TF (bawaan 8: TF 60 -> 480 menit, TF 240 -> 1920 menit). ATR, SL, TP, dan trailing ikut memakai candle TF itu.
+- Spread dihitung per trade dari `--spreadpct` (atau `--spread=BTCUSDm:6,XAUUSDm:0.24`), jadi di TF lambat biaya spread dalam R otomatis lebih kecil.
+- **BELAJAR vs UJI** menurut WAKTU (sama untuk semua varian dan TF). Varian diurutkan menurut BELAJAR saja; UJI = hasil pada data yang tidak dipakai memilih. Ada ringkasan per TF: berapa varian positif di BELAJAR, di BELAJAR dan UJI, rata-rata semua varian di UJI, dan "5 teratas BELAJAR -> rata-rata UJI".
+- `--plans` ikut menguji plan M15 lain (PINBAR-SR, EMA-PULLBACK, dll.) pada TF 15.
+- Semua trade disimpan ke CSV (`--out`) dengan kolom tf dan periode (BELAJAR/UJI).
+- core.god menerima `tf.altMin` (TF alternatif God 62); nilai bawaan tetap 120 menit, jadi lab live tidak berubah.
+
+## Pembaruan v14x: keluarga TREN-H1 (ikut tren H1, ikut berbalik) + statistik arah BUY/SELL
+
+Metode baru di M15 Lab (`entry: 'trend'`, 13 varian, mulai dari nol). Berbeda dari God62 yang membalik posisi tiap God 62 berbalik:
+
+- **Arah ditentukan tren H1** (EMA20 vs EMA50 H1 tertutup). God 62 M15 hanya menentukan WAKTU masuk: pullback selesai dan berbalik searah tren. Counter-flip M15 tidak menutup posisi (kebisingan di arah tren).
+- **Ikut berbalik**: saat tren H1 berbalik, posisi lama ditutup (`H1FLIP`) dan langsung ikut arah baru (jual saat tren berbalik turun).
+- **SL dan trailing dalam satuan ATR(H1)**, jadi otomatis mengikuti volatilitas pasar.
+- **Deteksi dini "akan rugi"**: `LEMAH` = tren H1 menyusut (jarak EMA20-EMA50 < 0.15 ATR setelah kuat), `EARLY` = setelah 8 candle M15 belum pernah untung >= 0.3R dan sudah rugi >= 0.6R. Penyaring entri: tren kuat, EMA50 searah, anti-sideways.
+- Varian: PULLBACK, IKUT BERBALIK, PULLBACK+BALIK (dasar), +TRAIL, +DETEKSI-MELEMAH, +DETEKSI-RUGI, +ANTI-SIDEWAYS, +TREN-KUAT, +BE, +TP2R, SL1.5, SL0.7, ADAPTIF (gabungan).
+- **Statistik arah**: kolom "Arah R/trade" (BUY vs SELL) di tabel proyeksi dan di history tiap varian; alat uji mundur menampilkan BUY/SELL per varian dan rata-rata arah per TF, plus ringkasan per keluarga.
+- Eksekusi real (▶ Real) mendukung varian TREN-H1; satuan biaya SL memakai ATR H1.
+- `tools/flip_lab.js` ikut menguji keluarga TREN-H1: `node tools/flip_lab.js BTCUSDm.csv ... --tf=15,60,240`.
+
+## Pembaruan v14y: tiga acuan H4 / H1 / M15 (God 62 di tiap timeframe)
+
+- **Konsep**: H4 = TREN (arah), H1 = SINYAL siap masuk (God 62 H1 searah H4), M15 = PEMICU entry (God 62 M15 berbalik searah). God 62 dihitung pada timeframe masing-masing (`core.mtf`, `core.mtfSummary`); H4 dibentuk dari candle H1.
+- **Dashboard**: tiap kartu simbol memuat strip "Tiga acuan (God 62)": H4 tren, H1 siap/belum, M15 pemicu, plus kalimat status (mis. "H4 dan H1 searah; menunggu M15 searah").
+- **Control Tower**: pilihan baru "Gerbang H4" (bawaan: tidak). Bila "Wajib searah tren H4", plan paper dan real hanya jalan bila arah plan searah tren H4. Log SCN menampilkan `H4 ▲/▼ · H1 ✓/○ · M15 ✓/○`.
+- **M15 Lab**: 20 varian baru keluarga "3 acuan" (`entry: 'mtf'`, id `m3a01` sampai `m3a20`): definisi siap (searah / baru berbalik 2-6 candle H1), pemicu (M15 atau H1), keluar (H1, H4, atau M15 berbalik), ikut berbalik saat H4 berbalik, SL dalam ATR(H1) atau ATR(H4), trailing, TP, impas, anti-sideways, deteksi rugi dini, serta varian H4 8 jam dan M15 30 menit. Mulai dari nol; eksekusi real (▶ Real) mendukung varian ini.
+- **Alat uji mundur** (`tools/flip_lab.js`) ikut menguji keluarga ini pada TF 15 (pada TF lain dilewati karena butuh M15 dan H1 sekaligus). Pada TF 15 dengan data 3-6 bulan, 4 simbol, perkirakan beberapa menit.
+
+## Pembaruan v14z: 30 varian ADAPTIF (metode berubah menurut jam, volatilitas, spread)
+
+Latar belakang: history varian 3A SL0.7 (31 trade, 2 hari) menunjukkan kerugian beruntun di jam data 08-11 (sekitar UTC): 13 trade, WR 23%, rata-rata -0.38R, sedangkan jam lain WR 50% dan +1.24R. Semua 16 trade rugi berakhir di SL (11 di antaranya dalam 60 menit), semua keluar karena H1 berbalik menang (WR 80%). Satu trade BTC +9.84R mendominasi total (tanpa itu: +0.25R/trade). Sampel masih sangat kecil.
+
+Keluarga baru `entry: 'adapt'` (id `ad01`-`ad30`), dasar 3 acuan (H4 tren, H1 siap, M15 pemicu). Tiap candle M15 sistem mengukur:
+- **Volatilitas** `vx` = rata-rata true range 4 candle M15 terakhir / rata-rata 40 candle sebelumnya. Regime: HIGH (vx >= vxHigh), HOT (sesi panas dan vx >= vxHot), LOW (vx <= 0.7), NORMAL.
+- **Sesi** (jam data broker): ASIA 0-7, LDN 7-12, OVL 12-16, NY 16-21, LATE 21-24.
+- **Spread** terhadap jarak SL (dari spesifikasi EA).
+
+Tiap regime/sesi dapat mengubah: jeda (tidak masuk), lebar SL, ukuran posisi (sizeMul, risiko diperkecil), pemicu (flip M15 atau breakout N candle), trailing, impas, TP, dan aturan keluar. Kelompok: jeda saat volatil (5), SL lebar + ukuran kecil (5), ambil untung cepat (4), breakout (4), menurut sesi (5), sadar spread (4), gabungan lengkap (3).
+
+- Regime, sesi, vx, dan ukuran dicatat di tiap trade. History tiap varian menampilkan tabel **per sesi dan per regime** dan CSV memuatnya.
+- Eksekusi real mengikuti ukuran posisi varian (risiko % dikali sizeMul).
+- `tools/flip_lab.js` ikut menguji keluarga ini (TF 15) dan mencetak ringkasan R/trade per sesi dan per regime (BELAJAR | UJI) untuk semua varian.
+
+## Pembaruan v14za: Metode eksekusi di Control Tower (pilih varian M15 Lab, tinggal Terapkan)
+
+Panel baru **🎛 Metode eksekusi** (hanya pemilik) di Control Tower, di atas Trading Desk:
+- **Metode**: "Plan lama" (zona M15 + syarat H1/M15, perilaku sebelumnya) atau salah satu varian Lab, dikelompokkan: ✅ lolos syarat awal (>= 30 trade, rata-rata R > 0, P(edge) >= 90%), 🟢 positif tapi data belum cukup, 🔴 rugi / belum ada data. Tiap pilihan menampilkan jumlah trade, WR, rata-rata R, P(edge).
+- **Mode**: Paper (tidak kirim apa pun), Dry-run (catat order yang akan dikirim), LIVE (kirim order ke MT5). LIVE hanya bisa dipilih untuk varian yang lolos syarat; konfirmasi tambahan muncul untuk akun REAL atau risiko > 2% per trade. "Lewati syarat data" tetap hanya ada di kotak ⚡ M15 Lab.
+- **Modal alokasi, risiko % per trade, mode lot (persen risiko / lot minimum), plafon biaya SL, maks posisi aktif**. Proyeksi hasil (dari R kumulatif simulasi) dihitung ulang langsung saat angka diubah.
+- Panel ini memakai konfigurasi yang sama dengan kotak "⚡ Eksekusi real mengikuti varian lab" (M15 Lab), jadi keduanya selalu sinkron.
+- Memilih varian mengubah `auto.method` menjadi `lab`: order otomatis lama (plan M15) berhenti mengirim order baru (order lama yang masih berjalan tetap dikelola Analyst). "Hentikan" mengembalikan ke plan lama dan mematikan live varian.
+- Penjaga order ganda di server: bila order otomatis lama masih LIVE sementara varian Lab LIVE, order varian Lab DITAHAN dan dicatat.
+- Email: bila Resend membalas HTTP 429 (batas 10 permintaan per detik), pengiriman dicoba sekali lagi setelah 1,3 detik.
+- Tetap perlu: EA v1.72, gerbang server (AUTO_TRADE_ENABLED, MT5_ORDERS_ENABLED, MT5_ALLOW_LIVE), EA terhubung (laporan akun < 60 detik), input EA MaxTotalActive >= maks posisi aktif dan DryRun=false untuk live.
+
+## Pembaruan v14zb: simulasi mandiri + cadangan Google Sheets
+
+**Simulasi (paper) tidak lagi bergantung pada akun real.**
+- Penyebab simulasi diam: dengan opsi "Samakan dengan real" atau risiko "biaya SL", paper menolak entry bila EA tidak melaporkan spesifikasi simbol (MT5 mati, ekuitas 0, simbol belum dilaporkan). Sekarang paper otomatis memakai risiko % saldo simulasi untuk simbol tanpa data EA.
+- Filter spread 15% dari SL dihapus dari paper, Lab live, dan EA (`MaxSpreadPctOfSL` dihapus) supaya BNB bisa masuk di akun real.
+- Kartu baru **🧪 Simulasi paper** di Control Tower: status AI memantau, mode efektif, dan satu kalimat alasan per simbol ("kenapa belum masuk"). Tombol "Nyalakan simulasi mandiri".
+- Label "Mode paper" di Alur eksekusi real kini memakai mode efektif (ikut real bila "Samakan dengan real" aktif). Saat metode = varian Lab, panel plan M15 menjelaskan bahwa ia tidak dipakai.
+
+**Cadangan Google Sheets (opsional).**
+- Pasang `exness/GoogleSheetSync.gs` di Apps Script (langkah di komentar atas file), isi `GSHEET_URL` dan `GSHEET_TOKEN` di Netlify.
+- Tiap putaran, bila ada perubahan: snapshot (pengaturan, plan terkunci, posisi, history paper, config dan state M15 Lab) dan riwayat trade ke sheet `history_paper`.
+- Aplikasi baru yang kosong memulihkan otomatis dari Sheet yang sama. Keamanan: setelah pemulihan, eksekusi real dan Lab live dalam keadaan MATI + dry-run; nyalakan ulang manual.
+- Tombol manual "Sinkron sekarang" dan "Pulihkan dari Sheet" ada di kartu 🗂 Cadangan Google Sheets (pemilik saja).
+
+## Pembaruan v14zc: data XAU/forex saat pasar tutup tetap dari Exness
+- Penyebab kartu XAU/USD menampilkan error Twelve Data ("run out of API credits"): mode `DATA_SOURCE=auto` hanya memakai Exness bila tick EA berumur kurang dari `EA_STALE_MIN` (2 menit). Saat akhir pekan forex/emas tutup, tick terakhir otomatis lebih tua dari itu, sehingga data dialihkan ke Twelve Data yang kreditnya habis. Kripto (BTC/ETH) buka 24/7 jadi tetap Exness.
+- Sekarang saat pasar tutup, data terakhir dari EA tetap dipakai (maksimal 4 hari). Saat pasar buka, aturan lama berlaku: tick basi = EA mati, jadi pindah ke Twelve Data.
+- Kartu error kini menyebut alasan Exness tidak dipakai (mis. "EA belum pernah mengirim GBPUSD").
+
+## Pembaruan v14zd: semua riwayat CSV ikut tercadangkan ke Google Sheets
+- Sheet baru `lab_history`: SEMUA trade SEMUA varian Lab (keluarga God62, M15, 3A, TREN, dan lainnya), kolomnya mengikuti tombol "Unduh CSV" (masuk, keluar, simbol, arah, entry, exit, hasil, R_bersih, persen, mfe, mae, **uji maju/lama**, sesi, regime, vx, ukuran) + id dan nama varian.
+- Hanya menambah baris, tidak pernah ditimpa atau dipangkas, jadi tidak terbatas 200 trade per varian seperti di state dashboard.
+- Sinkron otomatis tiap putaran (menit 2/17/32/47); hanya trade baru yang dikirim. Tombol "Sinkron sekarang" mengirim ulang semuanya (perbaikan/backfill).
+- `history_paper` tetap untuk simulasi paper Control Tower; `snapshot` untuk pemulihan.
+- Bila Apps Script masih versi lama, kartu Google Sheets menampilkan peringatan; tempel `GoogleSheetSync.gs` terbaru lalu Deploy > Kelola deployment > Versi baru.
+
+## Pembaruan v14ze: tabel varian tidak lag, tombol ▶ Real selalu masuk
+- Penyebab tombol ▶ Real "tidak bisa dipencet": `labCall` membuang klik diam-diam bila request Lab sebelumnya belum selesai (ringkasan 98 varian cukup berat), dan polling 60 detik membangun ulang seluruh tabel sehingga klik yang sedang berlangsung hilang.
+- Sekarang: klik masuk antrean dan dijalankan berurutan; tombol langsung berubah "⏳ Memilih…"; hasil/galat muncul sebagai pesan di bawah layar (bukan tersembunyi di header Lab).
+- Polling otomatis tidak lagi membangun ulang tabel bila datanya sama, dan ditunda 3 detik setelah Anda menyentuh layar.
+- Tabel proyeksi menampilkan 25 varian teratas (ditambah varian yang dipakai dan yang riwayatnya dibuka); tombol "Tampilkan semua" menampilkan seluruh 98.
+
+## Pembaruan v14zf: kenapa live "mati", opsi lewati syarat data di Control Tower
+
+Temuan dari screenshot (MT5 sudah terhubung: laporan 12 detik, ekuitas terbaca, gerbang server aktif):
+- **Live mati karena pemulihan dari Google Sheets** ("dipulihkan 46 menit lalu"). Pemulihan sengaja mematikan `auto.enabled`, Lab `live.on` dan menyalakan dry-run (pengaman). Metode di Control Tower tetap "varian Lab", sehingga order otomatis lama juga berhenti: tidak ada yang mengirim order. Panel kini menampilkan peringatan merah untuk keadaan ini.
+- **Panel Control Tower menolak LIVE untuk varian < 30 trade tanpa jalan keluar**, dengan pesan kecil yang mudah terlewat. Sekarang ada kotak **"Lewati syarat data untuk LIVE"** (sama dengan di kotak ⚡ M15 Lab) dengan konfirmasi tambahan, dan pesan penolakan berwarna merah dan jelas.
+- Tombol di tabel varian menulis "LIVE" untuk varian yang sekadar DIPILIH walau Aktifkan mati. Kini: `dipilih · mati`, `DRY-RUN`, atau `LIVE` sesuai keadaan sebenarnya.
+- Deskripsi aturan di kotak ⚡ untuk varian MACD+POLA tidak lagi salah menulis "keluar saat God 62 berbalik".
+- Pratinjau memperingatkan mode lot minimum: persen risiko tidak dipakai, satu SL bisa memakan sampai plafon % modal, dan posisi aktif serentak mengalikan potensi rugi.
+
+## Pembaruan v14zg: perbaikan "Ikuti varian Lab" (paper) dan LIVE selalu bisa dipilih
+- **Bug "Ikuti varian Lab" tidak berlaku saat Terapkan** (dua penyebab): (1) server hanya menerima `paperMode` h1/m15/konfirm dan membuang `paperLabId`, jadi pilihan kembali ke Plan H1 setiap kali Terapkan; (2) Control Tower membaca data M15 Lab dari penyimpanan Control Tower sendiri (bukan penyimpanan `lab`), sehingga ringkasan dan posisi varian selalu kosong (0 trade). Sekarang `lab` diterima, `paperLabId` disimpan (divalidasi terhadap daftar varian), dan `runOnce(..., labStore)` membaca Lab dari store yang benar (tower.mjs dan monitor.mjs ikut diperbarui).
+- **Opsi LIVE di panel Metode eksekusi tidak lagi dikunci.** Syarat data (>= 30 trade, rata-rata R > 0, P(edge) >= 90%) kini hanya peringatan di pratinjau dan di dialog konfirmasi. Kotak "Lewati syarat data" diganti kotak opsional **"Tahan order LIVE bila varian belum lolos syarat data"** (default kosong). Server: gerbang data hanya menahan order bila `strictGate` aktif; `skipGate` default true.
+- **Tombol ▶ Real di semua tabel varian** sekarang juga mengatur metode ke "varian Lab" (order otomatis lama berhenti), jadi varian langsung dipakai dengan mode (Paper/Dry-run/LIVE), modal, dan risiko yang sudah diatur di panel Metode eksekusi.
+- Pengaman yang tetap berlaku: gerbang server (AUTO_TRADE_ENABLED, MT5_ORDERS_ENABLED, MT5_ALLOW_LIVE), kill switch, EA terhubung, batas rugi harian, maks posisi aktif, cek lot/biaya SL, dan penolakan ganti varian saat masih ada posisi real terbuka.
+
+## Pembaruan v14zh: tab "Variasi Perbaikan AI" (30 varian berpasangan)
+- **Asal:** studi riwayat 18.294 trade (4-15 Des). Temuan: winrate MACD rendah karena 44% trade mati <= 1 jam; biaya spread memakan edge simbol non-BTC/XAU (laba kotor +526R, biaya 590R, bersih -64R); peringkat "varian untung" tidak bertahan di uji maju antar-periode (korelasi -0.09 s/d -0.49), laba terpusat pada segelintir hari tren. Karena itu tab ini tidak memilih juara, melainkan menguji perbaikan secara berpasangan.
+- **Isi:** 3 basis (A = MD-MTF 047, B = 007, C = 012) x 10 perlakuan dari sinyal yang sama (id `aiA0`..`aiC9`, fam `ai`). Perlakuan: 0 BASE (pembanding); 1 M15>=5; 2 H1 6-7; 3 biaya<=0.10R; 4 gabungan 3 filter; 5 SL1.0 tanpa BE; 6 SL1.0 + ambil 50% di +1R; 7 seperti 6 + BE untuk sisa; 8 filter-3 + SL1.0 tanpa BE; 9 filter-3 + SL1.0 + 50%@1R + BE sisa.
+- **Parameter baru di mesin (stepMacd):** `minM` (syarat M15 minimal), `hRange` (rentang syarat H1), `costMaxR` (batas biaya spread/SL), `partial {at, frac, be}` (ambil untung sebagian; SL dicek lebih dulu pada candle yang sama), `noLive`. Hasil keluar parsial diberi label `PARSIAL-BE` / `PARSIAL-SL`; R dihitung = frac*at + (1-frac)*R sisa - biaya.
+- **Eksekusi real:** varian dengan `noLive` (perlakuan 6, 7, 9) hanya paper karena tutup sebagian belum bisa dikirim ke MT5; server menolak memilihnya untuk real dan dashboard menyembunyikannya dari pilihan Metode eksekusi.
+- **Dashboard:** bagian baru "Variasi Perbaikan AI": ringkasan per perlakuan (gabungan 3 basis, selisih terhadap BASE, penilaian setelah >= 100 trade) dan tabel semua varian urut basis/perlakuan (bukan urut untung).
+- **Catatan statistik:** satu sinyal terhitung 3 kali (basis A/B/C), jadi trade bukan bukti saling bebas. Perlu >= 100 sinyal per perlakuan (+-1-2 minggu) sebelum menyimpulkan apa pun.
+
+## Pembaruan v14zi: syarat MACD+Pola di kartu, 5 akun satu server, Pusat Komando, ikon profesional
+- **Kartu simbol:** blok "Analisa H1/M15" lama diganti syarat varian MACD+Pola (default MACD+POLA 061, bisa diganti lewat pilihan "Syarat kartu mengikuti"). `lab.evalMacd` menghitung syarat tanpa status dengan urutan yang sama dengan `stepMacd` (diuji: 821 dari 821 entry mesin juga "SIAP ENTRY"). Analisa lama masih ada di lipatan "Analisa lama". Syarat varian MACD+Pola 061: (1) simbol diizinkan; (2) MACD H1 8/17/9 searah; (3) MACD M15 baru cross pada candle terakhir; (4) ADX H1 >= 20 = tren kuat, MACD saja cukup; ADX < 20 = wajib pola candlestick searah dalam 2 candle; (5) ATR M15 valid, SL = 1.0x ATR; (6) keluar saat MACD M15 berbalik (tanpa TP tetap).
+- **Multi-akun:** `lib/accounts.js`, `functions/accounts.mjs`, penyimpanan per akun `mt5-a-<login>`, pendaftaran otomatis, `runLab(..., accCtx)` meneruskan sinyal ke tiap akun dengan konfigurasinya sendiri. Lihat `PANDUAN_MULTI_AKUN.md`. EA versi 1.40+ mengirim header `x-ea-account`; `MaxTotalActive` default 3.
+- **Pusat Komando Akun:** KPI, arus ekuitas, eksposur per simbol, matriks risiko, dan pengaturan per akun (khusus pemilik).
+- **Ikon:** emoji diganti ikon vektor secara otomatis; simbol instrumen tampil gaya trader (EUR/USD + tag FX/CRYPTO/METAL/SAHAM).
+
+## Pembaruan v14zj: Kesiapan LIVE per akun (hanya penilaian) + Langsung LIVE
+- **Kesiapan LIVE:** tiap akun DRY-RUN/LIVE dinilai dari trade varian sejak mode akun itu diaktifkan (`modeSince`; berubah bila mode atau varian diganti): jumlah trade (target 30, penilaian awal mulai 10), rata-rata R positif, winrate sejalan dengan Lab (selisih <= 15 poin), drawdown <= 10% modal, EA online, dan order tidak sering ditahan. Putusan: DATA KURANG / LAYAK DICOBA / SIAP / TIDAK DISARANKAN, plus proyeksi hasil dalam mata uang akun. Tampil di matriks risiko dan kartu tiap akun.
+- **Tidak mengunci:** tombol **"Langsung LIVE sekarang"** ada di tiap akun yang belum LIVE. Dialog konfirmasi menyebut kesiapan dan syarat yang belum terpenuhi, lalu LIVE langsung aktif tanpa menunggu 30 trade. Opsi **strict** ("Tahan order LIVE sampai varian lolos syarat data") default KOSONG; bila dicentang, order ditahan sampai varian lolos 30 trade, R > 0, P(edge) >= 90%.
+
+## Pembaruan v14zl: pemilih varian yang bisa dicari (semua uji simulasi) untuk multi akun
+- Kartu tiap akun dan pilihan "Syarat kartu mengikuti" memakai jendela pencarian yang memuat **semua varian uji simulasi** (904; 891 bisa dieksekusi real, sisanya tampil dengan label "Paper saja"), bukan lagi 40 teratas dengan >= 15 trade.
+- Cari berdasarkan nama atau ID (beberapa kata sekaligus, mis. `adx25 klasik`), filter keluarga (MACD+Pola, MACD (MD), Upgrade AI, Perbaikan AI, Adaptif, MTF, God62/Flip/Lain), minimal trade, hanya R positif, dan urutan (Total R, winrate, R/trade, P(edge), jumlah trade, nama). Tiap baris menampilkan WR, jumlah trade, R/trade, total R, P(edge), drawdown, dan peringatan data kurang. Bila data Lab belum termuat, ID varian bisa diketik langsung.
+- Nama dan statistik varian terpilih tampil di kartu akun (sebelumnya hanya ID).

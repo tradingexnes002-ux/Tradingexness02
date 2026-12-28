@@ -12,13 +12,21 @@ async function blobs(e) { try { const b = await import('@netlify/blobs'); if (e 
 const TFM = { '5min': 'M5', '15min': 'M15', '30min': 'M30', '1h': 'H1', '2h': 'H2', '4h': 'H4', '1day': 'D1' };
 const exName = s => /\//.test(s) ? s.replace('/', '') + (process.env.EXNESS_SUFFIX || '') : s;
 const staleMin = () => Math.max(1, +(process.env.EA_STALE_MIN || 2));
+// Pasar tutup (akhir pekan) untuk forex/emas: tick EA wajar lama dan TIDAK berarti EA mati. Kripto buka 24/7.
+const CRYPTO_RE = /^(BTC|ETH|BNB|SOL|XRP|ADA|DOGE|LTC|AVAX|TRX|BCH|XLM)(USD|USDT|EUR|JPY|IDR)?$/;
+function marketClosed(sym, d = new Date()) {
+  if (CRYPTO_RE.test(String(sym).toUpperCase().replace(/[^A-Z]/g, ''))) return false;
+  const day = d.getUTCDay(), h = d.getUTCHours() + d.getUTCMinutes() / 60;
+  return day === 6 || (day === 0 && h < 22) || (day === 5 && h >= 22);
+}
+const CLOSED_MAX_MIN = 4 * 24 * 60; // data terakhir EA saat pasar tutup dipakai selama maksimal 4 hari
 async function eaBars(sym, iv) {
   if (!_store) throw new Error('Penyimpanan data EA tidak tersedia');
   const name = exName(sym), d = await _store.get('px_' + name, { type: 'json' }), b = d && d.tf && d.tf[TFM[iv]];
   if (!b || !b.length) return null;
   const age = (Date.now() - (d.u || 0)) / 60000;
-  if (age > staleMin()) throw new Error(`Data EA ${name} basi (${Math.round(age)} menit). Pastikan MT5 menyala dan EA aktif`);
-  return b.map(x => ({ t: new Date(x[0] * 1000).toISOString().slice(0, 19).replace('T', ' '), o: x[1], h: x[2], l: x[3], c: x[4] }));
+  if (age > staleMin() && !(marketClosed(sym) && age < CLOSED_MAX_MIN)) throw new Error(`Data EA ${name} basi (${Math.round(age)} menit). Pastikan MT5 menyala dan EA aktif`);
+  return b.map(x => ({ t: new Date(x[0] * 1000).toISOString().slice(0, 19).replace('T', ' '), o: x[1], h: x[2], l: x[3], c: x[4], ...(x.length > 5 ? { vol: x[5] } : {}) }));
 }
 // Mode auto: satu simbol memakai SATU sumber untuk semua timeframe (EA hanya jika segar dan lengkap), agar zona dan entry tidak bercampur dua feed harga.
 async function pickSource(sym, ivs) {
@@ -30,27 +38,46 @@ async function pickSource(sym, ivs) {
     // Gunakan waktu tick terakhir dari terminal MT5, bukan waktu HTTP ingest.
     // EA bisa tetap mengirim timer saat market tutup; timestamp tick mencegah data diam dianggap live.
     const quoteAt = Number(d && d.q || 0) * 1000;
-    if (!d || !quoteAt || (Date.now() - quoteAt) / 60000 > staleMin()) return 'twelve';
+    const qAge = (Date.now() - quoteAt) / 60000;
+    if (!d || !quoteAt || (qAge > staleMin() && !(marketClosed(sym) && qAge < CLOSED_MAX_MIN))) return 'twelve';
     return ivs.every(iv => d.tf && d.tf[TFM[iv]] && d.tf[TFM[iv]].length >= 70) ? 'exness' : 'twelve';
   } catch (e) { return 'twelve'; }
 }
+// Alasan sebuah simbol memakai Twelve Data padahal DATA_SOURCE=auto (null bila memang Exness atau mode bukan auto). Hanya untuk tampilan.
+async function sourceWhy(sym, ivs) {
+  if ((process.env.DATA_SOURCE || 'twelve') !== 'auto') return null;
+  const name = exName(sym);
+  try {
+    if (!_store) return 'penyimpanan data EA tidak tersedia';
+    const d = await _store.get('px_' + name, { type: 'json' });
+    if (!d) return `EA belum pernah mengirim ${name}`;
+    const q = Number(d.q || 0) * 1000;
+    if (!q) return `EA mengirim ${name} tanpa tick`;
+    const age = (Date.now() - q) / 60000;
+    if (age > staleMin() && !(marketClosed(sym) && age < CLOSED_MAX_MIN)) return `tick ${name} basi ${Math.round(age)} menit (pasar ${marketClosed(sym) ? 'tutup, tapi data EA lebih dari 4 hari' : 'buka: cek MT5 menyala dan EA aktif'})`;
+    const miss = ivs.filter(iv => !(d.tf && d.tf[TFM[iv]] && d.tf[TFM[iv]].length >= 70)).map(iv => `${TFM[iv]} ${((d.tf && d.tf[TFM[iv]]) || []).length}/70`);
+    return miss.length ? `candle kurang: ${miss.join(', ')}` : null;
+  } catch (e) { return 'gagal membaca data EA'; }
+}
 async function ingest(store, body) {
   if (!body || !Array.isArray(body.d)) throw new Error('format salah');
-  let n = 0;
-  for (const it of body.d.slice(0, 12)) {
-    const name = String(it.s || '').replace(/[^\w.#-]/g, '').slice(0, 24); if (!name) continue;
+  const one = async it => {
+    const name = String(it.s || '').replace(/[^\w.#-]/g, '').slice(0, 24); if (!name) return 0;
     const cur = (await store.get('px_' + name, { type: 'json' }).catch(() => null)) || { tf: {} };
     for (const [tf, bars] of Object.entries(it.tf || {})) {
       if (!['M5', 'M15', 'M30', 'H1', 'H2', 'H4', 'D1'].includes(tf) || !Array.isArray(bars)) continue;
+      // Bar = [waktu, o, h, l, c] atau dengan elemen ke-6 opsional (tick volume dari EA baru).
       const m = new Map((cur.tf[tf] || []).map(x => [x[0], x]));
-      bars.forEach(x => { if (Array.isArray(x) && x.length === 5 && x.every(Number.isFinite)) m.set(x[0], x); });
+      bars.forEach(x => { if (Array.isArray(x) && (x.length === 5 || x.length === 6) && x.every(Number.isFinite)) m.set(x[0], x); });
       cur.tf[tf] = [...m.values()].sort((a, c) => a[0] - c[0]).slice(-300);
     }
     // q = timestamp tick broker (Unix seconds); hanya update jika benar-benar ada tick.
     if (Number.isFinite(it.q) && it.q > 0) cur.q = it.q;
-    cur.u = Date.now(); await store.setJSON('px_' + name, cur); n++;
-  }
-  return { ok: true, n };
+    cur.u = Date.now(); await store.setJSON('px_' + name, cur); return 1;
+  };
+  // Diproses paralel: tiap simbol punya kunci sendiri. Sebelumnya berurutan, sehingga kiriman penuh 7 simbol x 4 timeframe bisa menembus batas waktu fungsi dan simbol terakhir tidak tersimpan.
+  const r = await Promise.all(body.d.slice(0, 12).map(it => one(it).catch(() => 0)));
+  return { ok: true, n: r.reduce((a, b) => a + b, 0) };
 }
 // Nama simbol untuk Twelve Data (cadangan): ubah nama mentah MT5 ke format Twelve Data, mis. XAUUSD -> XAU/USD, BTCUSDm -> BTC/USD.
 const tdName = s => {
@@ -160,6 +187,24 @@ function g62(v, altMin = G62.altMin) {
   const state = st[n]; let k = n; while (k > 0 && st[k - 1] === state) k--;
   return { state, flip: k === n && k > 0 && st[k - 1] != null && st[k - 1] !== state ? state : null, age: n - k, tfMin: b[0].bucketMin, t: b[k].t };
 }
+// TIGA ACUAN (top-down), semuanya God 62 pada timeframe masing-masing: H4 = TREN, H1 = SINYAL siap masuk, M15 = PEMICU entry.
+// vh = candle H1 (candle terakhir = berjalan, dibuang); v15 = candle M15 tertutup. H4 dibentuk dari H1 (sejajar dengan batas H4 standar).
+const _mtfMemo = new Map(); // banyak varian memanggil mtf() dengan data dan parameter sama pada langkah yang sama; hasilnya dipakai ulang
+function mtf(vh, v15, o = {}) {
+  const h1 = vh.slice(0, -1); if (h1.length < 60 || v15.length < 20) return null;
+  const alt4 = o.alt4 || 240, alt1 = o.alt1 || 60, alt15 = o.alt15 || 15, mk = [h1[h1.length - 1].t, h1[h1.length - 1].c, h1.length, v15[v15.length - 1].t, v15[v15.length - 1].c, v15.length, alt4, alt1, alt15].join('|');
+  if (_mtfMemo.has(mk)) return _mtfMemo.get(mk);
+  const r = _mtf(h1, v15, alt4, alt1, alt15); _mtfMemo.set(mk, r); if (_mtfMemo.size > 64) _mtfMemo.delete(_mtfMemo.keys().next().value); return r;
+}
+function _mtf(h1, v15, alt4, alt1, alt15) {
+  const g4 = g62(h1, alt4), g1 = g62(h1, alt1), g15 = g62(v15, alt15), b4 = resampleAlt(h1, Math.max(1, Math.round(alt4 / 60)));
+  if (!g4.state || !g1.state || !g15.state) return null;
+  return { g4, g1, g15, atr1: atr(h1), atr4: b4.length >= 16 ? atr(b4) : atr(h1) * 2 };
+}
+function mtfSummary(vh, v15) {
+  const m = mtf(vh, v15); if (!m) return null; const D = m.g4.state, ready = m.g1.state === D;
+  return { dir: D, h4: { state: m.g4.state, age: m.g4.age }, h1: { state: m.g1.state, age: m.g1.age, flip: m.g1.flip }, m15: { state: m.g15.state, age: m.g15.age, flip: m.g15.flip }, ready, entry: ready && m.g15.state === D, trigger: ready && m.g15.flip === D };
+}
 function pivots(v, len = G62.swing) {
   const H = [], L = [];
   for (let i = len; i < v.length - len; i++) {
@@ -178,7 +223,7 @@ function god(v1raw, v15, minRR = 3, tf = {}) {
   const c1 = v1.map(x => x.c), n = c1.length - 1, ref = c1[n], e20 = ema(c1, 20), e50 = ema(c1, 50);
   // Arah tren H1 = EMA20 vs EMA50 (lambat). Dulu arah memakai harga vs ALMA(9) yang sangat cepat: begitu harga pullback ke zona, bias langsung berbalik
   // dan zona yang dituju berubah jadi zona arah sebaliknya, sehingga "harga di zona" dan "tren kuat" nyaris tidak pernah terjadi bersamaan.
-  const gs = g62(v15); if (!gs.state) throw new Error('Data God 62 kurang (butuh beberapa candle TF alternatif)');
+  const gs = g62(v15, (tf && tf.altMin) || G62.altMin); if (!gs.state) throw new Error('Data God 62 kurang (butuh beberapa candle TF alternatif)');
   const h1signal = gs.flip, trend = gs.state === 'BUY' ? 'naik' : 'turun', kuat = true; // ARAH = sinyal God 62 (ALMA2 open/close, TF 15m x8), bukan EMA20/50
   const A1 = atr(v1), A15 = atr(v15), ZB = atr(v1, G62.boxAtr) * (G62.box / 10), buy = trend === 'naik';
   const last = v15[v15.length - 1], price = last.c;
@@ -284,4 +329,4 @@ function god(v1raw, v15, minRR = 3, tf = {}) {
     tp1: f(tpOut), tp2: EXIT || tp2 === null ? null : f(tp2), tp: f(tpOut), tpRef: f(tp1), rr, minRR, status, dist, trig: status === 'SIAP ENTRY',
     supply: zz(supZ), demand: zz(demZ), skorTrend: sT, skorPotensi: sP, skor, entryEligible, planEligible: skor >= 70 };
 }
-module.exports = { G62, g62, resampleAlt, alma, ema, atr, rsi, pivots, candles, scan, validate, god, auth, owner, view, res, setStore, blobs, ingest, exName, pickSource };
+module.exports = { marketClosed, mtf, mtfSummary, G62, g62, resampleAlt, alma, ema, atr, rsi, pivots, candles, scan, validate, god, auth, owner, view, res, setStore, blobs, ingest, exName, pickSource, sourceWhy };
