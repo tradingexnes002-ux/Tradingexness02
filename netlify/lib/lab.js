@@ -17,6 +17,9 @@ const PROFILES = {
   selektif: { name: 'M15-SELEKTIF', desc: 'Market hanya jika M15 7/7, H1 7/8, ada ruang ke target H1, sesi aktif, jeda setelah rugi. Sedikit trade, kualitas tinggi.', on: true, entry: 'market', hMin: 7, mMin: 7, exit: 'tp', tpR: 2, beR: 1, room: true, sess: [7, 20], cool: 8, reject: false, maxOpen: 3 }
 };
 Object.assign(PROFILES, EXTRA);
+require('./labfix').apply(PROFILES); // perbaikan WR 29 Des (varian dipulihkan + saringan)
+// Varian yang aturannya diubah (P.rev) hanya dinilai dari trade dengan aturan baru; trade lama tetap tersimpan di Google Sheets dan ringkas di P.prev.
+const cur = (P, tr) => (P && P.rev ? (tr || []).filter(t => t.rev === P.rev) : tr || []);
 const DEF = { enabled: true, costR: 0.1, onlyExness: true, profiles: {} };
 const fresh = () => ({ open: {}, pend: {}, trades: {}, elig: {}, until: {}, used: {}, skip: {}, last: {}, log: [], since: Date.now(), lastRun: null });
 
@@ -27,6 +30,7 @@ const getCfg = async store => {
 };
 const getState = async store => ({ ...fresh(), ...((await store.get('state', { type: 'json' }).catch(() => null)) || {}) });
 const hourOf = t => { const h = parseInt(String(t).slice(11, 13), 10); return isFinite(h) ? h : null; };
+const weekend = t => { const d = new Date(String(t).slice(0, 10) + 'T00:00:00Z').getUTCDay(); return d === 0 || d === 6; };
 const inSess = (p, t) => { if (!p.sess) return true; const h = hourOf(t); if (h == null) return true; const [a, b] = p.sess; return a <= b ? h >= a && h < b : h >= a || h < b; };
 const ev = (st, s, m) => { st.log.unshift({ t: Date.now(), s, m }); if (st.log.length > 60) st.log.length = 60; };
 const sgn = d => (d === 'BUY' ? 1 : -1);
@@ -42,7 +46,7 @@ function costOf(specs, sym, risk, costR) {
 
 function close(st, id, p, res, px, lastT, costR) {
   const risk = Math.abs(p.entry - p.sl0) || 1e-9, gross0 = sgn(p.dir) * (px - p.entry) / risk, gross = p.part ? p.part * p.partAt + (1 - p.part) * gross0 : gross0, R = +((gross - p.cost) * (p.w || 1)).toFixed(2), pct = +(sgn(p.dir) * (px - p.entry) / p.entry * 100).toFixed(3);
-  (st.trades[id] = st.trades[id] || []).unshift({ s: p.s, dir: p.dir, entry: p.entry, sl: p.sl0, tp: p.tp, res, exit: px, R, cost: p.cost, tOpen: p.tOpen, tClose: Date.now(), bar: p.t0, hour: hourOf(p.t0), reg: p.reg, ses: p.ses, vx: p.vx, w: p.w, hOk: p.hOk, mOk: p.mOk, be: !!p.be, trl: !!p.trl, sig: p.sig || null, pct, tb: lastT, mfe: p.mfe != null ? +(p.mfe / risk).toFixed(2) : undefined, mae: p.mae != null ? +(p.mae / risk).toFixed(2) : undefined });
+  (st.trades[id] = st.trades[id] || []).unshift({ s: p.s, dir: p.dir, entry: p.entry, sl: p.sl0, tp: p.tp, res, exit: px, R, cost: p.cost, tOpen: p.tOpen, tClose: Date.now(), bar: p.t0, hour: hourOf(p.t0), reg: p.reg, ses: p.ses, vx: p.vx, w: p.w, hOk: p.hOk, mOk: p.mOk, be: !!p.be, trl: !!p.trl, sig: p.sig || null, rev: p.rev, pct, tb: lastT, mfe: p.mfe != null ? +(p.mfe / risk).toFixed(2) : undefined, mae: p.mae != null ? +(p.mae / risk).toFixed(2) : undefined });
   if (st.trades[id].length > 200) st.trades[id].length = 200;
   st.open[id] = (st.open[id] || []).filter(x => x !== p);
   return R;
@@ -669,6 +673,9 @@ function evalMacd(P, sym, v, vh, specs, cfg, v5) {
   out.h1.push([`Biaya spread ${cost}R${P.sprMaxR > 0 || P.costMaxR > 0 ? ' (batas ' + (P.costMaxR || P.sprMaxR) + 'R)' : ' (info, tanpa batas di varian ini)'}`, sprOk && costOk, (P.sprMaxR > 0 || P.costMaxR > 0) ? 1 : 0]);
   // --- M15: pemicu ---
   out.m15.push([`MACD ${out.trigger} ${P.macdFast}/${P.macdSlow}/${P.macdSig} baru cross ke ${dir} pada candle terakhir (${fresh ? 'ya' : ago != null ? 'cross terakhir ' + ago + ' candle lalu, tidak dihitung' : 'belum ada cross baru'})`, fresh, 1]);
+  if (P.noWeekend) out.m15.push(['Hari kerja (Senin-Jumat UTC)', !weekend(v[v.length - 1].t), 1]);
+  if (P.hourRange) { const hr = hourOf(v[v.length - 1].t); out.m15.push([`Jam entry ${hr} UTC di dalam ${P.hourRange[0]}-${P.hourRange[1]}`, hr == null || (hr >= P.hourRange[0] && hr < P.hourRange[1]), 1]); }
+  if (P.minM) { let mk = null; try { mk = core.god(vh, v, 3, { h: '1h', l: '15min', m15Min: 1 }).m.ok; } catch (e) { /* data kurang */ } out.m15.push([`Skor M15 ${mk != null ? mk : '–'}/7 >= ${P.minM}`, mk != null && mk >= P.minM, 1]); }
   const names = []; for (let k = 0; k < out.win && trigBars.length - k >= 8; k++) for (const p of candlePatterns(trigBars.slice(0, trigBars.length - k))) if (p.dir === dir) names.push(p.name + (k ? ` (${k} candle lalu)` : ''));
   const patOk = names.length > 0; out.patterns = names;
   if (P.patternGate) out.m15.push([`Pola candlestick ${dir === 'BUY' ? 'bullish' : 'bearish'} dalam ${out.win} candle (${patOk ? names.join(', ') : 'belum ada'})`, patOk, 1]);
@@ -685,8 +692,9 @@ function evalMacd(P, sym, v, vh, specs, cfg, v5) {
 }
 const liveCapable = id => !!(PROFILES[id] && STRAT[PROFILES[id].entry] && !PROFILES[id].noLive);
 function stepMacd(st, id, P, cfg, sym, g, v, specs, asset, vh = [], v5 = null) {
-  if (P.symbols && !P.symbols.includes(sym)) return;
-  if (P.excludeSymbols && P.excludeSymbols.includes(sym)) return;
+  // simbol yang dibuang: tidak ada entry baru, tapi posisi yang terlanjur terbuka tetap diurus sampai tutup
+  const dropSym = !!((P.symbols && !P.symbols.includes(sym)) || (P.excludeSymbols && P.excludeSymbols.includes(sym)));
+  if (dropSym && !(st.open[id] || []).some(o => o.s === sym)) return;
   if (!vh || vh.length < 60 || v.length < 60) return;
   if ((P.triggerTf === 'm5' || P.unit === 'm5' || P.crossGate === 'm5' || (P.filterTf || []).includes('m5')) && (!v5 || v5.length < 60)) return;
   const x = v[v.length - 1], lastT = x.t, price = x.c, key = id + '|' + sym, d = price > 1000 ? 2 : price > 100 ? 3 : 5;
@@ -713,7 +721,7 @@ function stepMacd(st, id, P, cfg, sym, g, v, specs, asset, vh = [], v5 = null) {
     else if (!res && P.exit === 'crossx') { const cx = crossReg(tfBarsOf(P.crossGate || P.triggerTf, v, vh, h4, m30, m5), P.crossFast, P.crossSlow); if (cx && ((b > 0 && !cx.golden) || (b < 0 && cx.golden))) { res = 'CROSSX'; px = price; } }
     if (res) { const R = close(st, id, p, res, px, lastT, cfg.costR), t = st.trades[id][0]; ev(st, id, `${sym} ${p.dir} ditutup ${res} ${t.pct > 0 ? '+' : ''}${t.pct}% (${R > 0 ? '+' : ''}${R}R)`); }
   }
-  if (st.open[id].some(o => o.s === sym)) return;
+  if (dropSym || st.open[id].some(o => o.s === sym)) return;
   const mTrig = P.mode === 'golden' ? null : macdReg(tfBarsOf(P.triggerTf, v, vh, h4, m30, m5), P.macdFast, P.macdSlow, P.macdSig);
   const cxTrig = P.mode === 'golden' ? crossReg(tfBarsOf(P.triggerTf, v, vh, h4, m30, m5), P.crossFast, P.crossSlow) : null;
   const curBull = P.mode === 'golden' ? (cxTrig && cxTrig.golden) : (mTrig && mTrig.bull);
@@ -739,6 +747,8 @@ function stepMacd(st, id, P, cfg, sym, g, v, specs, asset, vh = [], v5 = null) {
   if (spr && P.sprMaxR > 0 && spr / unit > P.sprMaxR) { why('spread melebihi batas'); return; }
   // filter hasil studi riwayat (varian AI): syarat M15/H1 saat sinyal dan batas biaya (spread/SL)
   const mNow = g.m ? g.m.ok : null, hNow = g.h ? g.h.ok : null;
+  if (P.noWeekend && weekend(lastT)) { why('akhir pekan (kripto sepi, sering sinyal palsu)'); return; }
+  if (P.hourRange) { const hr = hourOf(lastT); if (hr != null && (hr < P.hourRange[0] || hr >= P.hourRange[1])) { why(`jam ${hr} UTC di luar ${P.hourRange[0]}-${P.hourRange[1]}`); return; } }
   if (P.minM && !(mNow != null && mNow >= P.minM)) { why(`syarat M15 ${mNow}/7 di bawah ${P.minM}`); return; }
   if (P.hRange && !(hNow != null && hNow >= P.hRange[0] && hNow <= P.hRange[1])) { why(`syarat H1 ${hNow}/8 di luar ${P.hRange[0]}-${P.hRange[1]}`); return; }
   const cNow = costOf(specs, sym, unit, cfg.costR); if (P.costMaxR > 0 && cNow > P.costMaxR) { why(`biaya ${cNow}R melebihi batas ${P.costMaxR}R`); return; }
@@ -760,7 +770,7 @@ function stepMacd(st, id, P, cfg, sym, g, v, specs, asset, vh = [], v5 = null) {
   if (P.adxMin > 0) { const adxBars = tfBarsOf(P.adxTf || P.triggerTf, v, vh, h4, m30, m5), adxv = adxOf((adxBars || []).slice(0, -1), 14); if (adxv == null || adxv < P.adxMin) { why(`ADX ${adxv != null ? adxv.toFixed(1) : '–'} < ${P.adxMin} di ${(P.adxTf || P.triggerTf).toUpperCase()} (kondisi belum trending, rawan whipsaw)`); return; } }
   if (P.crossSepMin > 0 && cxTrig) { const Atmp = core.atr(tfBarsOf(P.triggerTf, v, vh, h4, m30, m5)); if (!(Atmp > 0) || Math.abs(cxTrig.fast - cxTrig.slow) < P.crossSepMin * Atmp) { why(`jarak MA cepat/lambat cuma ${Atmp > 0 ? (Math.abs(cxTrig.fast - cxTrig.slow) / Atmp).toFixed(2) : '–'}x ATR (< ${P.crossSepMin}x) -- cross tipis, rawan whipsaw`); return; } }
   const buy = dir === 'BUY', sl0 = +(buy ? price - unit : price + unit).toFixed(d), tp0 = P.tpR > 0 ? +(buy ? price + P.tpR * unit : price - P.tpR * unit).toFixed(d) : null;
-  st.open[id].push({ s: sym, a: asset, dir, entry: price, sl: sl0, sl0, tp: tp0, tOpen: Date.now(), t0: lastT, lastT, bars: 0, cost: costOf(specs, sym, unit, cfg.costR), hOk: g.h ? g.h.ok : null, mOk: g.m ? g.m.ok : null, be: false, atr: Aref, hard: true, sig: P.mode === 'golden' ? (buy ? 'golden-cross' : 'death-cross') : 'macd-cross' });
+  st.open[id].push({ s: sym, a: asset, dir, entry: price, sl: sl0, sl0, tp: tp0, tOpen: Date.now(), t0: lastT, lastT, bars: 0, cost: costOf(specs, sym, unit, cfg.costR), hOk: g.h ? g.h.ok : null, mOk: g.m ? g.m.ok : null, be: false, atr: Aref, hard: true, rev: P.rev, sig: P.mode === 'golden' ? (buy ? 'golden-cross' : 'death-cross') : 'macd-cross' });
   ev(st, id, `${sym} ${dir} masuk (${P.mode === 'golden' ? (buy ? 'GOLDEN CROSS' : 'DEATH CROSS') : 'MACD cross'} ${P.triggerTf.toUpperCase()}) @${price} SL ${sl0}${tp0 != null ? ' TP ' + tp0 : ''}`);
 }
 const STRAT = { flip: stepFlip, trend: stepTrend, mtf: stepMtf, adapt: stepAdapt, macd: stepMacd }; // jenis entry yang dipakai varian eksperimen (pembukuan sama)
@@ -811,21 +821,21 @@ async function summary(store, tstore, mt5, owner) {
     { id: 'base_h1', name: 'H1 plan (Control Tower, real-paper)', base: true, ...stats(b.h1) },
     { id: 'base_m15', name: 'M15 di Control Tower sekarang', base: true, ...stats(b.m15) }
   ];
-  for (const [id, P] of Object.entries(cfg.profiles)) rows.push({ id, name: P.name, desc: P.desc, on: P.on, params: { fam: P.fam, weak: P.weak, early: P.early, strMin: P.strMin, erMin: P.erMin, trail: P.trail, trailAt: P.trailAt, riskAtr: P.riskAtr, hardSl: P.hardSl, trendFilter: P.trendFilter, entry: P.entry, sig: P.sig, hMin: P.hMin, mMin: P.mMin, exit: P.exit, tpR: P.tpR, beR: P.beR, room: P.room, sess: P.sess, cool: P.cool, reject: P.reject, aiBase: P.aiBase, aiT: P.aiT, aiLabel: P.aiLabel, aiGrp: P.aiGrp, noLive: P.noLive, minM: P.minM, hRange: P.hRange, costMaxR: P.costMaxR, partial: P.partial }, open: (st.open[id] || []).length, pend: (st.pend[id] || []).length, ...stats(st.trades[id] || []) });
+  for (const [id, P] of Object.entries(cfg.profiles)) rows.push({ id, name: P.name, desc: P.desc, on: P.on, params: { fam: P.fam, weak: P.weak, early: P.early, strMin: P.strMin, erMin: P.erMin, trail: P.trail, trailAt: P.trailAt, riskAtr: P.riskAtr, hardSl: P.hardSl, trendFilter: P.trendFilter, entry: P.entry, sig: P.sig, hMin: P.hMin, mMin: P.mMin, exit: P.exit, tpR: P.tpR, beR: P.beR, room: P.room, sess: P.sess, cool: P.cool, reject: P.reject, aiBase: P.aiBase, aiT: P.aiT, aiLabel: P.aiLabel, aiGrp: P.aiGrp, noLive: P.noLive, minM: P.minM, hRange: P.hRange, costMaxR: P.costMaxR, partial: P.partial, upgFrom: P.upgFrom, upgBase: P.upgBase, prev: P.prev, rev: P.rev }, open: (st.open[id] || []).length, pend: (st.pend[id] || []).length, ...stats(cur(P, st.trades[id])) });
   // kurva R kumulatif (lama -> baru, maks 200 trade terakhir) untuk proyeksi modal di dashboard
-  for (const r of rows) if (r.params && STRAT[r.params.entry]) { const f = (st.trades[r.id] || []).filter(t => t.tOpen >= (st.fwd || Infinity)); r.fwd = { n: f.length, tot: +f.reduce((a, b) => a + b.R, 0).toFixed(2), wr: f.length ? Math.round(f.filter(x => x.R > 0).length / f.length * 100) : null }; }
-  for (const r of rows) if (r.params && STRAT[r.params.entry]) { let c = 0; r.curve = [...(st.trades[r.id] || [])].reverse().map(t => +(c += t.R).toFixed(2)); }
+  for (const r of rows) if (r.params && STRAT[r.params.entry]) { const f = cur(cfg.profiles[r.id], st.trades[r.id]).filter(t => t.tOpen >= (st.fwd || Infinity)); r.fwd = { n: f.length, tot: +f.reduce((a, b) => a + b.R, 0).toFixed(2), wr: f.length ? Math.round(f.filter(x => x.R > 0).length / f.length * 100) : null }; }
+  for (const r of rows) if (r.params && STRAT[r.params.entry]) { let c = 0; r.curve = [...cur(cfg.profiles[r.id], st.trades[r.id])].reverse().map(t => +(c += t.R).toFixed(2)); }
   const rep = mt5 ? ((await mt5.get('account_report', { type: 'json' }).catch(() => null)) || {}) : {}, specsOut = (rep.specs || []).map(x => ({ s: x.s, vmin: x.vmin, pu: x.pu, spr: x.spr }));
   const openPos = {}; for (const [id, P] of Object.entries(cfg.profiles)) if (STRAT[P.entry]) openPos[id] = (st.open[id] || []).map(p => { const px = (st.last[p.s] || {}).price; return { s: p.s, dir: p.dir, entry: p.entry, since: p.t0, price: px != null ? px : null, pct: px ? +(sgn(p.dir) * (px - p.entry) / p.entry * 100).toFixed(2) : null }; });
   const pending = []; for (const [id, P] of Object.entries(cfg.profiles)) for (const q of (st.pend[id] || [])) { const px = (st.last[q.s] || {}).price; pending.push({ plan: P.name, s: q.s, dir: q.dir, entry: q.entry, sl: q.sl, tp: q.tp, bars: q.bars, price: px != null ? px : null, distPct: px ? +(Math.abs(px - q.entry) / px * 100).toFixed(2) : null }); }
   let liveX = {};
   if (owner) {
     const ack = mt5 ? await mt5.get('lablive_log', { type: 'json' }).catch(() => null) : null, qn = mt5 ? await liveq.count(mt5).catch(() => 0) : 0, L = cfg.live;
-    liveX = { live: L, liveLog: (st.liveLog || []).slice(0, 25), liveAck: (Array.isArray(ack) ? ack : []).slice(0, 25), liveQueue: qn, liveGate: L.id && st.trades ? livelab.gate(st.trades[L.id], stats) : null,
+    liveX = { live: L, liveLog: (st.liveLog || []).slice(0, 25), liveAck: (Array.isArray(ack) ? ack : []).slice(0, 25), liveQueue: qn, liveGate: L.id && st.trades ? livelab.gate(cur(cfg.profiles[L.id], st.trades[L.id]), stats) : null,
       liveAcc: rep.receivedAt ? { equity: rep.equity, currency: rep.currency, active: rep.active || 0, positions: (rep.positions || []).map(p => ({ s: p.s, side: p.side, px: p.px, sl: p.sl })), tradeMode: rep.tradeMode, age: Math.round((Date.now() - rep.receivedAt) / 1000) } : null,
       liveEnv: { auto: process.env.AUTO_TRADE_ENABLED === 'true', orders: process.env.MT5_ORDERS_ENABLED === 'true', allowLive: process.env.MT5_ALLOW_LIVE === 'true' } };
   }
-  return { ...liveX, fwd: st.fwd || null, specs: specsOut, cfg, since: st.since, lastRun: st.lastRun, symbols: st.last, skip: st.skip || {}, pending, rows, log: st.log.slice(0, 30), openPos, recent: Object.fromEntries(Object.keys(cfg.profiles).map(id => [id, (st.trades[id] || []).slice(0, 12)])) };
+  return { ...liveX, fwd: st.fwd || null, specs: specsOut, cfg, since: st.since, lastRun: st.lastRun, symbols: st.last, skip: st.skip || {}, pending, rows, log: st.log.slice(0, 30), openPos, recent: Object.fromEntries(Object.keys(cfg.profiles).map(id => [id, cur(cfg.profiles[id], st.trades[id]).slice(0, 12)])) };
 }
 
 // ---------- pemindaian ----------
@@ -889,6 +899,7 @@ async function runLab(store, tstore, mt5, manual, loader = defaultLoader, accCtx
         const g = core.god(vh, v, tcfg.rr, { h: tcfg.htf, l: tcfg.ltf, m15Min: 1 });
         for (const [id, P] of Object.entries(cfg.profiles)) {
           const isLive = liveIds.has(id); // varian yang diikuti akun live/dry selalu dijalankan walau tombol 'on' lab-nya mati
+          if (!isLive && (P.fixOff || P.rev) && (st.open[id] || []).length) st.open[id] = st.open[id].filter(p => !(p.s === sym && (P.fixOff || (p.rev !== P.rev && p.lastT < v[0].t)))); // buang posisi paper basi dari varian yang dimatikan / dipulihkan
           if (!(P.on || isLive)) continue;
           if (!STRAT[P.entry]) { stepProfile(st, id, P, cfg, sym, g, v, specs, asset, vh); continue; }
           const stepFn = STRAT[P.entry];
@@ -897,7 +908,7 @@ async function runLab(store, tstore, mt5, manual, loader = defaultLoader, accCtx
           if (isLive) {
             const after = livelab.snap(st, id, sym), openPos = (st.open[id] || []).find(o => o.s === sym), tradeNew = (st.trades[id] || [])[0] !== t0 ? (st.trades[id] || [])[0] : null;
             for (const t of targets.filter(x => x.L.id === id)) {
-              try { await livelab.handle({ st, L: t.L, id, P, sym, before, after, openPos, tradeNew, price: v[v.length - 1].c, lastT, specs: t.specs || specs, acc: t.acc, mt5: t.mt5, tcfg, ctx: t.ctx, exName: core.exName, stats }); }
+              try { await livelab.handle({ st, L: t.L, id, P, sym, before, after, openPos, tradeNew, price: v[v.length - 1].c, lastT, specs: t.specs || specs, acc: t.acc, mt5: t.mt5, tcfg, ctx: t.ctx, exName: core.exName, stats: tr => stats(cur(P, tr)) }); }
               catch (e) { livelab.lg(st, 'ERR', `${t.L.tag ? '[' + t.L.tag + '] ' : ''}${sym}: ${String(e.message).slice(0, 100)}`); }
             }
           }
@@ -969,6 +980,6 @@ const reset = store => store.setJSON('state', fresh());
 // History trade satu varian (maks 200 terbaru) untuk tampilan rinci dan unduh CSV.
 async function history(store, id) {
   const cfg = await getCfg(store), st = await getState(store), P = cfg.profiles[id]; if (!P) return { id, error: 'varian tidak dikenal' };
-  return { id, name: P.name, desc: P.desc, fwd: st.fwd || null, open: (st.open[id] || []).map(p => ({ s: p.s, dir: p.dir, entry: p.entry, sl: p.sl, tp: p.tp, since: p.t0, price: (st.last[p.s] || {}).price != null ? (st.last[p.s] || {}).price : null })), trades: (st.trades[id] || []).slice(0, 200) };
+  return { id, name: P.name, desc: P.desc, fwd: st.fwd || null, open: (st.open[id] || []).map(p => ({ s: p.s, dir: p.dir, entry: p.entry, sl: p.sl, tp: p.tp, since: p.t0, price: (st.last[p.s] || {}).price != null ? (st.last[p.s] || {}).price : null })), trades: cur(P, st.trades[id]).slice(0, 200) };
 }
 module.exports = { history, PROFILES, getCfg, getState, runLab, summary, setConfig, reset, stepProfile, stepFlip, stepTrend, stepMtf, stepAdapt, stepMacd, evalMacd, stats, fresh, costOf, liveCapable, candlePatterns, patternOk, forecastSignal };
