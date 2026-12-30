@@ -1,11 +1,14 @@
 // PERBAIKAN WR 29 Des: hasil bedah 64.188 trade (16-29 Des). Satu file ini saja yang berisi varian yang dipulihkan dan aturan perbaikannya.
 // Sebab WR turun: (1) biaya spread besar dibanding SL (BNB: spread ~2 USD, SL ~1,28 USD), (2) entry jam 00-05 UTC, (3) MACD M15 di XAU dan EUR, (4) skor M15 < 4, (5) kripto di Sabtu-Minggu.
-// Lima saringan dipilih karena polanya muncul di data 16-23 Des DAN 24-29 Des. God62/flip/trend/mtf/adaptif TIDAK disentuh.
-const REV = 'r1229';
+// Sebab ke-6 (30 Des): 1 dari 4 trade M15 yang rugi sempat untung >= 1R, dan SL geser varian MACD tidak pernah dikirim ke akun real (hardSl kosong).
+// Lima saringan dipilih karena polanya muncul di data 16-23 Des DAN 24-29 Des. God62 flip/trend/mtf TIDAK disentuh (sudah trailing mulai 1R); adaptif hanya ditambah kunci untung.
+const REV = 'r1230';
 const COST = 0.15;            // biaya (spread / jarak SL) maksimal, dalam R
 const HOURS = [6, 24];        // jam candle entry (UTC)
 const DROP = ['XAU/USD', 'EUR/USD'];
 const MIN_M = 4;              // skor M15 minimal
+const LOCK_AT = 1, LOCK_R = 0.3; // kunci untung: saat untung 1R, SL pindah ke +0.3R (pemicu sama dengan trailing God62)
+const TRAIL = 2.5;             // lalu trailing longgar 2.5 ATR untuk varian M15 yang mengejar untung besar
 const TP_B = 1.3, TP_U = 1.5; // TP di atas batas EA (MinRiskReward 1.2), jadi tetap bisa dipakai order real
 // Varian MACD M15 yang pernah dihapus padahal untung besar: dipulihkan dengan cara keluar aslinya.
 const RESTORE = {
@@ -1590,18 +1593,25 @@ const FIX = {
 };
 function apply(P) {
   for (const [id, p] of Object.entries(RESTORE)) if (!P[id]) P[id] = p;
+  for (const p of Object.values(P)) {
+    if (p.entry !== 'macd' && p.entry !== 'adapt') continue;
+    p.lockAt = LOCK_AT; p.lockR = LOCK_R;
+    if (p.entry === 'macd') { p.hardSl = true; p.beR = 0; } // hardSl: geseran SL ikut dikirim ke EA (MODIFY); BE lama diganti kunci untung
+  }
   for (const [id, [act, n, wr, R]] of Object.entries(FIX)) {
     const p = P[id]; if (!p) continue;
     p.prev = { n, wr, R };
     p.costMaxR = p.costMaxR > 0 ? Math.min(p.costMaxR, COST) : COST;
     if (act === 'off') { p.on = false; p.fixOff = true; p.desc += ` DIMATIKAN 29 Des: ${n} trade, WR ${wr}%, ${R}R; minus total atau minus di data terbaru, dan belum ada saringan yang memperbaikinya.`; continue; }
-    if (act === 'C') continue;
-    p.rev = REV; p.hourRange = HOURS; p.noWeekend = true; p.minM = Math.max(p.minM || 0, MIN_M);
+    p.rev = REV;
+    if (act === 'C') { p.name += ' 🔧v3'; p.desc += ` PERBAIKAN 30 Des: biaya maks ${COST}R, kunci untung +${LOCK_R}R saat untung ${LOCK_AT}R. Sebelum perbaikan: ${n} trade, WR ${wr}%, ${R}R.`; continue; }
+    if ((act === 'A' || act === 'R') && !(p.trail > 0)) { p.trail = TRAIL; p.trailAt = 1; }
+    p.hourRange = HOURS; p.noWeekend = true; p.minM = Math.max(p.minM || 0, MIN_M);
     p.excludeSymbols = [...new Set([...(p.excludeSymbols || []), ...DROP])];
     if (act === 'B') p.tpR = TP_B;
     if (act === 'U') { p.tpR = TP_U; delete p.h1OkRange; delete p.m15OkRange; delete p.volMin; }
-    p.name += ' 🔧v2';
-    p.desc += ` PERBAIKAN 29 Des: biaya maks ${COST}R, entry jam 06-24 UTC, Senin-Jumat, skor M15 min ${MIN_M}/7, tanpa XAU & EUR${p.tpR && act !== 'A' && act !== 'R' ? ', TP ' + p.tpR + 'R' : ', cara keluar tetap'}. Sebelum perbaikan: ${n} trade, WR ${wr}%, ${R}R.`;
+    p.name += ' 🔧v3';
+    p.desc += ` PERBAIKAN 30 Des: kunci untung +${LOCK_R}R saat untung ${LOCK_AT}R${p.trail > 0 ? ', lalu trailing ' + p.trail + ' ATR' : ''}; biaya maks ${COST}R, entry jam 06-24 UTC, Senin-Jumat, skor M15 min ${MIN_M}/7, tanpa XAU & EUR${p.tpR && act !== 'A' && act !== 'R' ? ', TP ' + p.tpR + 'R' : ''}. Sebelum perbaikan: ${n} trade, WR ${wr}%, ${R}R.`;
   }
   return P;
 }

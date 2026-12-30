@@ -418,8 +418,10 @@ function stepAdapt(st, id, P, cfg, sym, g, v, specs, asset, vh = []) {
       if (p.tp != null && (b > 0 ? c.h >= p.tp : c.l <= p.tp)) { res = 'TP'; px = p.tp; p.mfe = Math.max(p.mfe || 0, Math.abs(p.tp - p.entry)); break; }
       const fav = b > 0 ? c.h - p.entry : p.entry - c.l;
       p.mfe = Math.max(p.mfe || 0, fav);
+      const slLama = p.sl;
       if (q.beR > 0 && !p.be && fav >= q.beR * risk) { p.be = true; p.sl = p.entry; }
       if (q.trail > 0 && p.atr && fav >= (q.trailAt || 1) * risk) { const ns = b > 0 ? c.h - q.trail * p.atr : c.l + q.trail * p.atr; if (b > 0 ? ns > p.sl : ns < p.sl) { p.sl = ns; p.trl = true; } }
+      const kx = kunci(P, p, c, b, risk, fav, slLama); if (kx != null) { res = p.trl ? 'TRAIL' : 'BE'; px = kx; break; }
     }
     p.lastT = lastT;
     if (!res && q.exit === 'h4' && D !== p.dir) { res = 'H4FLIP'; px = price; }
@@ -691,6 +693,14 @@ function evalMacd(P, sym, v, vh, specs, cfg, v5) {
   return out;
 }
 const liveCapable = id => !!(PROFILES[id] && STRAT[PROFILES[id].entry] && !PROFILES[id].noLive);
+// KUNCI UNTUNG (30 Des): begitu untung menyentuh lockAt R, SL dipindah ke +lockR R. Hanya mengetatkan.
+// slLama = SL sebelum candle ini diproses. Bila harga TUTUP candle sudah melewati SL baru, SL itu tidak mungkin terpasang di broker,
+// jadi posisi ditutup di harga tutup (bukan dianggap terisi di SL). Mengembalikan harga keluar, atau null.
+function kunci(P, p, c, b, risk, fav, slLama) {
+  if (!(P.lockAt > 0)) return null;
+  if (fav >= P.lockAt * risk) { const ns = p.entry + b * (P.lockR || 0) * risk; if (b > 0 ? ns > p.sl : ns < p.sl) { p.sl = ns; p.trl = true; } }
+  return p.sl !== slLama && (b > 0 ? c.c <= p.sl : c.c >= p.sl) ? c.c : null;
+}
 function stepMacd(st, id, P, cfg, sym, g, v, specs, asset, vh = [], v5 = null) {
   // simbol yang dibuang: tidak ada entry baru, tapi posisi yang terlanjur terbuka tetap diurus sampai tutup
   const dropSym = !!((P.symbols && !P.symbols.includes(sym)) || (P.excludeSymbols && P.excludeSymbols.includes(sym)));
@@ -710,10 +720,12 @@ function stepMacd(st, id, P, cfg, sym, g, v, specs, asset, vh = [], v5 = null) {
       if (p.tp != null && (b > 0 ? c.h >= p.tp : c.l <= p.tp)) { res = 'TP'; px = p.tp; p.mfe = Math.max(p.mfe || 0, Math.abs(p.tp - p.entry)); break; }
       const fav = b > 0 ? c.h - p.entry : p.entry - c.l;
       p.mfe = Math.max(p.mfe || 0, fav);
+      const slLama = p.sl;
       if (P.beR > 0 && !p.be && fav >= P.beR * risk) { p.sl = p.entry; p.be = true; }
       // ambil untung sebagian (varian AI, paper saja): tutup P.partial.frac posisi di +at R; SL dicek lebih dulu pada candle yang sama (konservatif); be=true -> sisa dilindungi BE mulai candle berikutnya
       if (P.partial && !p.part && fav >= P.partial.at * risk) { p.part = P.partial.frac; p.partAt = P.partial.at; if (P.partial.be && !p.be) { p.sl = p.entry; p.be = true; } }
       if (P.trail > 0 && p.atr && fav >= (P.trailAt || 1) * risk) { const ns = b > 0 ? c.h - P.trail * p.atr : c.l + P.trail * p.atr; if (b > 0 ? ns > p.sl : ns < p.sl) { p.sl = ns; p.trl = true; } }
+      const kx = kunci(P, p, c, b, risk, fav, slLama); if (kx != null) { res = p.trl ? 'TRAIL' : 'BE'; px = kx; break; }
       if (P.timeStop && p.bars >= P.timeStop.bars && fav < P.timeStop.minR * risk) { res = 'TIMESTOP'; px = c.c; break; }
     }
     p.lastT = lastT;
@@ -821,7 +833,7 @@ async function summary(store, tstore, mt5, owner) {
     { id: 'base_h1', name: 'H1 plan (Control Tower, real-paper)', base: true, ...stats(b.h1) },
     { id: 'base_m15', name: 'M15 di Control Tower sekarang', base: true, ...stats(b.m15) }
   ];
-  for (const [id, P] of Object.entries(cfg.profiles)) rows.push({ id, name: P.name, desc: P.desc, on: P.on, params: { fam: P.fam, weak: P.weak, early: P.early, strMin: P.strMin, erMin: P.erMin, trail: P.trail, trailAt: P.trailAt, riskAtr: P.riskAtr, hardSl: P.hardSl, trendFilter: P.trendFilter, entry: P.entry, sig: P.sig, hMin: P.hMin, mMin: P.mMin, exit: P.exit, tpR: P.tpR, beR: P.beR, room: P.room, sess: P.sess, cool: P.cool, reject: P.reject, aiBase: P.aiBase, aiT: P.aiT, aiLabel: P.aiLabel, aiGrp: P.aiGrp, noLive: P.noLive, minM: P.minM, hRange: P.hRange, costMaxR: P.costMaxR, partial: P.partial, upgFrom: P.upgFrom, upgBase: P.upgBase, prev: P.prev, rev: P.rev }, open: (st.open[id] || []).length, pend: (st.pend[id] || []).length, ...stats(cur(P, st.trades[id])) });
+  for (const [id, P] of Object.entries(cfg.profiles)) rows.push({ id, name: P.name, desc: P.desc, on: P.on, params: { fam: P.fam, weak: P.weak, early: P.early, strMin: P.strMin, erMin: P.erMin, trail: P.trail, trailAt: P.trailAt, riskAtr: P.riskAtr, hardSl: P.hardSl, trendFilter: P.trendFilter, entry: P.entry, sig: P.sig, hMin: P.hMin, mMin: P.mMin, exit: P.exit, tpR: P.tpR, beR: P.beR, room: P.room, sess: P.sess, cool: P.cool, reject: P.reject, aiBase: P.aiBase, aiT: P.aiT, aiLabel: P.aiLabel, aiGrp: P.aiGrp, noLive: P.noLive, minM: P.minM, hRange: P.hRange, costMaxR: P.costMaxR, partial: P.partial, upgFrom: P.upgFrom, upgBase: P.upgBase, prev: P.prev, rev: P.rev, lockAt: P.lockAt, lockR: P.lockR }, open: (st.open[id] || []).length, pend: (st.pend[id] || []).length, ...stats(cur(P, st.trades[id])) });
   // kurva R kumulatif (lama -> baru, maks 200 trade terakhir) untuk proyeksi modal di dashboard
   for (const r of rows) if (r.params && STRAT[r.params.entry]) { const f = cur(cfg.profiles[r.id], st.trades[r.id]).filter(t => t.tOpen >= (st.fwd || Infinity)); r.fwd = { n: f.length, tot: +f.reduce((a, b) => a + b.R, 0).toFixed(2), wr: f.length ? Math.round(f.filter(x => x.R > 0).length / f.length * 100) : null }; }
   for (const r of rows) if (r.params && STRAT[r.params.entry]) { let c = 0; r.curve = [...cur(cfg.profiles[r.id], st.trades[r.id])].reverse().map(t => +(c += t.R).toFixed(2)); }
